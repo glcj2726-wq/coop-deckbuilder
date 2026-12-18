@@ -1,6 +1,14 @@
 # 战斗与护送接口草案
 
-**未实现，供 12 月 18 日讨论。** 下文约定信息如何交接。字段名、数值、时序和具体规则均可调整。
+## 已实现 · 单场战斗的玩家配置
+
+以 [battle.h](../src/core/battle.h) 为准。旧版 `Setup.player`、`Setup.deck`、`Setup.preset` 迁移到 `Setup.players` 列表中的同一个 `PlayerSetup`，对应字段为 `unit`、`deck` 和可选的 `preset`。列车仍由 `Setup.train` 提供，整场共享一份耐久和护盾。
+
+- `start` 仅接受一名玩家。空列表、多人、角色类型错误、玩家 ID 为 0 或空牌组返回 `InvalidSetup`。预设牌序须与该玩家牌组的牌种和张数一致，否则返回 `InvalidPreset`。拒绝后可以修正配置重新开局。
+- 玩家身份取自 `unit.actor.id`，与列表下标无关。核心以该 ID 保存角色、能量、结束标记和各自的手牌、抽牌堆、弃牌堆。敌人若预告攻击玩家，目标也要使用这个 ID。
+- 开局后，`view`、`play`、`endTurn` 都通过 `Action{battleId, playerId}` 定位玩家。战斗编号正确但玩家 ID 不存在时，查询返回空，操作返回 `WrongPlayer`，不会创建玩家、改变状态或产生事件。`View.player` 仍表示查看者本人，`Result` 仍按单人结算。
+
+可参考[测试中的 `example` 和 `playerId`](../tests/battle_tests.cpp)。下文是跨模块交接草案，其中的多人、遗物和冒险流程尚未实现。
 
 ## 谁保存什么
 
