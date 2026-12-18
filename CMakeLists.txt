@@ -1,0 +1,41 @@
+cmake_minimum_required(VERSION 3.20)
+project(CoopDeckbuilder LANGUAGES CXX)
+
+option(BUILD_GAME "Build the Cocos2d-x Windows application" ON)
+include(CTest)
+
+add_library(battle_core STATIC src/core/battle.cpp src/core/battle.h)
+target_include_directories(battle_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(battle_core PUBLIC cxx_std_17)
+
+if(BUILD_TESTING)
+    add_executable(foundation_test tests/foundation_test.cpp)
+    target_compile_features(foundation_test PRIVATE cxx_std_17)
+    add_test(NAME foundation.cpp17 COMMAND foundation_test 17)
+
+    add_executable(battle_tests tests/battle_tests.cpp)
+    target_link_libraries(battle_tests PRIVATE battle_core)
+    foreach(case IN ITEMS scenario setup instances rejection piles shields lethal replay
+                          roster player_id invalid_player)
+        add_test(NAME battle.${case} COMMAND battle_tests ${case})
+    endforeach()
+endif()
+
+if(BUILD_GAME)
+    if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "Win32")
+        message(FATAL_ERROR "Use a Visual Studio generator with -A Win32, or -DBUILD_GAME=OFF for standalone tests.")
+    endif()
+    enable_language(C)
+    set(COCOS2DX_ROOT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cocos2d-x")
+    if(NOT EXISTS "${COCOS2DX_ROOT_PATH}/external/CMakeLists.txt")
+        message(FATAL_ERROR "Missing Cocos2d-x 4.0 distribution. See scripts/prepare.ps1 in README.md.")
+    endif()
+    list(APPEND CMAKE_MODULE_PATH "${COCOS2DX_ROOT_PATH}/cmake/Modules")
+    include(CocosBuildSet)
+    add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
+
+    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp)
+    target_compile_features(CoopDeckbuilder PRIVATE cxx_std_17)
+    target_link_libraries(CoopDeckbuilder PRIVATE cocos2d)
+    cocos_copy_target_dll(CoopDeckbuilder)
+endif()

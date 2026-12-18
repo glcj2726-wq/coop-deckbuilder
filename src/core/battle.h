@@ -1,0 +1,156 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <random>
+#include <vector>
+
+namespace battle {
+
+using Id = std::uint32_t;
+enum class Kind { System, Player, Train, Enemy };
+struct Actor {
+    Kind kind = Kind::System;
+    Id id = 0;
+};
+inline bool operator==(Actor a, Actor b) {
+    return a.kind == b.kind && a.id == b.id;
+}
+
+enum class EffectType { Damage, Shield, Poison };
+enum class Recipient { SelectedEnemy, Self, Train };
+struct Effect {
+    EffectType type;
+    Recipient recipient;
+    int amount;
+};
+struct Definition {
+    int cost = 0;
+    std::vector<Effect> effects;
+};
+struct Card {
+    Id definition;
+    Id instance;
+};
+struct Unit {
+    Actor actor;
+    int health = 0;  // Train health represents durability.
+    int shield = 0;
+    int poison = 0;
+};
+struct Intent {
+    Actor target;
+    int damage;
+};
+
+struct PlayerSetup {
+    Unit unit;
+    std::vector<Id> deck;
+    std::optional<std::vector<Id>> preset;  // First entry is drawn first.
+};
+
+struct Setup {
+    Id battleId = 0;
+    std::vector<PlayerSetup> players;  // Exactly one entry in this prototype.
+    Unit train, enemy;
+    std::map<Id, Definition> definitions;
+    std::vector<Intent> intents;  // Fixed cycle for this single-enemy prototype.
+    std::uint32_t seed = 0;
+};
+
+enum class Phase { Idle, RoundStart, Player, Enemy, RoundEnd, Finished };
+enum class Outcome { Victory, PlayerLost, TrainLost };
+struct Result {
+    Id battleId;
+    Outcome outcome;
+    int playerHealth;
+    int durability;
+};
+
+struct CardView {
+    Card card;
+    int cost;
+    // Empty for automatic effects. Otherwise choose exactly one target.
+    std::vector<Actor> choices;
+};
+struct View {
+    Id battleId;
+    std::uint64_t version, round;
+    Phase phase;
+    Unit player, train, enemy;
+    int energy;
+    bool ended;
+    std::vector<CardView> hand;
+    std::size_t drawCount, discardCount;
+    std::optional<Intent> intent;
+};
+
+enum class EventType {
+    Started, PhaseChanged, Energy, Shuffled, Drew, Discarded, Announced,
+    Shield, Health, Poison, Played, Ended, AttackCancelled, RoundEnded, Finished
+};
+struct Event {
+    std::uint64_t sequence;
+    EventType type;
+    Actor source, target;
+    // Numeric changes, phase transitions, or the announced damage.
+    int before, after;
+    std::optional<Card> card;
+};
+
+enum class Error {
+    None, AlreadyStarted, InvalidSetup, InvalidPreset, NotStarted, WrongBattle,
+    WrongPlayer, Finished, WrongPhase, NotInHand, InsufficientEnergy, InvalidTarget
+};
+struct Reply {
+    Error error = Error::None;
+    std::optional<View> state;
+    std::vector<Event> events;
+    std::optional<Result> result;  // Only the operation that ends the battle.
+};
+struct Action {
+    Id battleId, playerId;
+};
+
+class Battle {
+public:
+    Reply start(const Setup& setup);
+    std::optional<View> view(Action viewer) const;
+    Reply play(Action actor, Id instance, std::optional<Actor> target = std::nullopt);
+    Reply endTurn(Action actor);
+
+private:
+    struct PlayerState {
+        Unit unit{};
+        int energy = 0;
+        bool ended = false;
+        std::vector<Card> draw, hand, discard;
+    };
+    Id id_ = 0;
+    std::uint64_t version_ = 0, round_ = 0, sequence_ = 0;
+    Phase phase_ = Phase::Idle;
+    std::map<Id, PlayerState> players_;
+    Unit train_{}, enemy_{};
+    std::map<Id, Definition> definitions_;
+    std::vector<Intent> intents_;
+    std::optional<Intent> announced_;
+    std::mt19937 shuffleRng_;
+    std::vector<Event> events_;
+
+    Error check(Action actor) const;
+    Reply reject(Error error) const;
+    Reply accepted(const PlayerState& player);
+    void emit(EventType type, Actor source = {}, Actor target = {},
+              int before = 0, int after = 0, std::optional<Card> card = std::nullopt);
+    void changePhase(Phase phase);
+    void change(int& value, int next, EventType type, Actor source, Actor target,
+                std::optional<Card> card = std::nullopt);
+    void shuffle(PlayerState& player);
+    void beginRound(PlayerState& player);
+    void apply(PlayerState& player, const Effect& effect, Card card);
+    void damage(Unit& target, int amount, Actor source, std::optional<Card> card = std::nullopt);
+    bool finishIfNeeded(const PlayerState& player);
+};
+
+}  // namespace battle

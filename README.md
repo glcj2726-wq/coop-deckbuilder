@@ -2,9 +2,47 @@
 
 《程序设计范式》选题三 · 联机卡组构筑冒险。玩家用卡牌保护列车，单人完成一章冒险，双人在局域网合作迎敌。
 
-## 当前进度
+## 当前进度 · 单场战斗规则
 
-只验证了 Cocos2d-x 4.0 官方空窗口示例 `cpp-empty-test`。本机用 Windows、VS 2026、MSVC v145、CMake 4.3.1、Win32（x86）Release 编译，已看到画面并正常退出。引擎和验证产物留在本机。仓库尚无游戏代码、构建入口或可运行的游戏。
+纯 C++17 库 [battle_core](src/core/battle.h) 已支持单人、单敌、一辆共享列车的规则推演。测试角色、五种牌和掠夺者的循环意图由[测试用例](tests/battle_tests.cpp)提供。每场使用一个 `Battle` 对象，调用 `start`、`view`、`play` 和 `endTurn`。拒绝操作只返回错误，成功操作返回快照和事件，只有导致终局的操作附带结果。
+
+图形目标 `CoopDeckbuilder` 仍是 960 × 540 的深蓝色空窗口，尚未接入战斗。下方 v0.1 双战流程仍是计划。
+
+## 从干净仓库运行
+
+在 Windows 的仓库根目录打开 PowerShell。建议使用简短的本地英文路径。已验证 VS 2026、MSVC v145、Windows SDK 10.0.26100.0、CMake/CTest 4.3.1、Win32（x86）Release。需要 VS 的「使用 C++ 的桌面开发」、x86/x64 工具、Windows SDK 和 CMake 工具。脚本用 vswhere 查找 VS，优先选其自带的 CMake，找不到时查 PATH。无需改系统环境变量或运行引擎的 Python 脚本。
+
+**只跑测试**可以跳过引擎。脚本会配置独立的 `build/tests`，设置 `BUILD_GAME=OFF`，构建并运行 CTest。
+
+```powershell
+.\scripts\build.ps1 -TestsOnly
+```
+
+CTest 包含工具链检查和 11 组战斗测试。`battle.scenario` 固定前两手牌，第一轮护车后列车剩 8 点耐久，第二轮中毒击杀掠夺者并取消攻击，玩家剩 14 点生命。其余用例覆盖[玩家列表与 ID 校验](docs/INTERFACES.md)、预设牌序、牌实例、非法操作、洗牌、护盾、中毒、胜负和同种子重现。
+
+**运行空窗口**需要 [Cocos2d-x 4.0 官方完整发行包](https://digitalocean.cocos2d-x.org/Cocos2D-X/cocos2d-x-4.0.zip)（[官网入口](https://www.cocos.com/cocos2dx-download)）。GitHub 自动源码包缺少配套预编译库。脚本不会下载或安装任何东西。
+
+1. 已有 `third_party/cocos2d-x` 时直接执行下方构建命令。脚本检查版本和关键文件后复用，发现残缺会停止，不会覆盖。
+2. 没有引擎时手动取得完整 ZIP。以下示例假设文件在下载目录，按实际位置调整。准备脚本校验团队已验证包的 SHA256，在 `.cache` 下解压检查后放到 `third_party/cocos2d-x`。
+
+```powershell
+.\scripts\prepare.ps1 -Zip "$HOME\Downloads\cocos2d-x-4.0.zip"
+```
+
+SHA256 为 `08cb55b7f3f545c4515f608b4576e99e8457d27e6d0b5b50ccbc01acc6f61b37`。如需手动核对已有引擎的版本与关键文件，可单独运行准备脚本并省略 `-Zip`。
+
+**构建、测试并启动**使用下方命令。省略 `-Run` 只构建和测试。脚本结束前会等待窗口关闭并检查退出码。
+
+```powershell
+.\scripts\build.ps1 -Run
+```
+
+产物在 `build/win32/Release/CoopDeckbuilder.exe`，运行时保留同目录 DLL。官方桌面预编译库是 x86，不能用 x64 目标混链。切换 VS 实例时请用新的构建目录，避免复用旧 CMake 缓存。
+
+### 已知事项
+
+- Cocos2d-x 4.0 的空场景只清屏时曾在关闭窗口时偶发崩溃。当前用纯色背景层实际绘制，保留这个绘制步骤，修改后重复验证关闭。
+- 引擎有旧版 CMake 兼容性提示及 C4834、C4819、C4172 警告。部分官方预编译库引用 LIBCMT，另一些引用 MSVCRT，链接仍报告 LNK4098。保留警告，后续增加资源和模块时继续检查运行库兼容性。
 
 ## v0.1 计划 · 单人短程护送
 
