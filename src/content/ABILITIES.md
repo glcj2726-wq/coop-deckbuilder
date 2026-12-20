@@ -1,0 +1,44 @@
+# 角色与遗物接入指南
+
+苏健宇 · 对应 [Issue #7](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7)。角色数值与触发时点为联调提案。
+
+## 当前能用的部分
+
+链接 `game_content` 并包含 `content/abilities.h`。内容层读取事件与只读快照，返回零件数和有序请求。当前 Battle 尚未调用这些规则。下面的效果需要核心执行，界面只展示结果。保留原来的七张普通牌和两套十张初始牌组。
+
+| 角色或遗物 | 触发 | 规则 |
+| --- | --- | --- |
+| 工程师 | 自己的 Played | 一张含列车护盾的牌获得一个零件。满三个自动清零，修复最多四点耐久；满耐久仍消耗，列车损毁不能复活。开局清空 |
+| 研究员 | 主动打出毒素催化 | 预留牌 ID 8，费用 1。消耗全部毒层，每层造成 2 点普通伤害，护盾可抵扣 |
+| 废旧装甲 1 | Started | 列车获得 6 盾 |
+| 毒液增幅器 2 | 自己的 Played | 一张含施毒效果的牌额外施毒 1 层，复合牌仅一次 |
+| 应急电池 3 | RoundEnded | 持有者有剩余能量时，记录下回合清盾后给列车加 3 盾。等待组长确认 |
+
+## 核心对接
+
+```cpp
+using namespace content;
+Loadout loadout(Role::Engineer, {Relic::Armor, Relic::Amplifier, Relic::Battery});
+Context snapshot{{battle::Kind::Player, 7}, {battle::Kind::Train, 8},
+                 {battle::Kind::Enemy, 9}, 2, 10, 12, 1};
+battle::Event played{1, battle::EventType::Played, snapshot.owner, snapshot.enemy,
+                     0, 0, battle::Card{6, 17}};
+const auto plan = loadout.onEvent(snapshot, played);
+// 第三个零件自动消耗。列车 10/12，故 nextParts 为 0，Repair 请求量为 2。
+```
+
+- 每场每名玩家创建一个 Loadout，按装备顺序传入不同遗物。首版同一遗物不可重复装备。核心保存零件和延迟护盾，以固定玩家顺序分发事件，先角色后遗物。每个事件每人分发一次，重播 UI 不再触发。规则无副作用，调用方负责去重和回滚。
+- 使用事件发生时的 Context。尤其要在回合结束、新回合恢复能量前读取剩余能量。回合结束返回的最终 View 已经进入下一回合。不能从最终快照反推。
+- 核心在事务内写回 nextParts，依次执行 requests，每项后检查终局。衍生效果不重新发送 Played。非法出牌没有事件，致胜只发 PlayAccepted 而无 Played，因此不叠加能力。
+- 催化需要核心先验证回合、牌实例归属、费用和目标，再调用 loadout.catalyst(enemy)。空结果拒绝且不扣费、不移牌。有效时原子清毒并按消耗前层数结算普通伤害。例：6 层毒、4 盾，伤害 12，抵扣后扣 8 血。新施加的毒仍在回合结束正常结算。核心支持前不把 8 号牌加入奖励或开局，建议先作为研究员专属奖励试用。
+- 接入仍需核心提供列车耐久上限、玩家角色与装备、本场零件计数、触发时点和特殊效果执行接口。类型名仅限 content 内部，公共接口由组长协调。
+
+## UI 和冒险
+
+用 roleLabel、relicLabel 获取名称、规则和逻辑资源 ID。用 cardLabel(view.card.definition, view.effects) 按当前预览顺序生成中文说明，费用取 view.cost，选牌传实例 ID。催化的 catalystPreview 返回抵盾前伤害。资源 ID 如 card.6 仅供映射，未包含插画文件。角色选择可用 catalog().characters 展示生命和牌组，未接入的能力不要标成已生效。
+
+rewardPool 返回当前角色初始牌种去重后的候选 ID，工程师 1–6，研究员 1–5 和 7。是否加入奖励池及掉落权重由冒险模块决定。
+
+## Windows 复验
+
+仓库根目录运行 `./scripts/build.ps1 -TestsOnly`。新增六组测试覆盖零件和耐久上限、引爆准入与预览、三遗物同装备、致胜牌、空装备和零能量、角色展示和奖励。equipment 和 finisher 使用 Battle 的真实事件验证追加请求。未模拟核心回写、UI 和联机。
