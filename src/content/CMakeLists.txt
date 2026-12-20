@@ -25,10 +25,11 @@ foreach(i RANGE 0 ${last})
         string(JSON kind GET "${effects}" ${j} 0)
         string(JSON target GET "${effects}" ${j} 1)
         string(JSON amount GET "${effects}" ${j} 2)
-        if(NOT kind MATCHES "^(Damage|Poison|Shield)$" OR
-           NOT target MATCHES "^(SelectedEnemy|Train|Self)$" OR
+        if(NOT ((kind MATCHES "^(Damage|Poison)$" AND target STREQUAL "SelectedEnemy") OR
+                (kind STREQUAL "Shield" AND target MATCHES "^(Self|Train)$")) OR
            NOT amount MATCHES "^[1-9][0-9]*$")
-            message(FATAL_ERROR "Invalid effect on card ${id}")
+            math(EXPR position "${j} + 1")
+            message(FATAL_ERROR "Invalid effect on card ${id}, effect #${position}: ${kind} -> ${target} (${amount})")
         endif()
         string(APPEND rows "{battle::EffectType::${kind}, battle::Recipient::${target}, ${amount}},")
     endforeach()
