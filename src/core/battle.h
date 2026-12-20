@@ -57,10 +57,38 @@ public:
     virtual Intent chooseIntent(const IntentContext& context) const = 0;
 };
 
+struct Event;
+struct AbilityContext {
+    Unit owner, train, enemy;
+    int energy, maxTrainDurability, parts, pendingTrainShield;
+    // Ordered effects of this play, empty for non-card events.
+    std::vector<Effect> playedEffects;
+};
+enum class AbilityChange { TrainShield, Poison, Repair, ShieldAfterReset };
+struct AbilityRequest {
+    AbilityChange change;
+    Actor target;
+    int amount;
+    std::optional<Id> relicId{};  // Absent for a character ability.
+};
+struct AbilityPlan {
+    int nextParts;
+    std::vector<AbilityRequest> requests;
+};
+class PlayerAbility {
+public:
+    virtual ~PlayerAbility() = default;
+    // Pure and deterministic. This stage only stores the ability, never calls it.
+    virtual AbilityPlan onEvent(const AbilityContext& context, const Event& event) const = 0;
+};
+
 struct PlayerSetup {
     Unit unit;
     std::vector<Id> deck;
     std::optional<std::vector<Id>> preset;  // First entry is drawn first.
+    std::optional<Id> roleId{};
+    std::vector<Id> relicIds{};  // Equipment order.
+    std::function<std::unique_ptr<PlayerAbility>()> makePlayerAbility{};
 };
 
 struct Setup {
@@ -72,6 +100,7 @@ struct Setup {
     std::uint32_t seed = 0;
     // Provide either a nonempty fixed cycle or a factory for a fresh behavior.
     std::function<std::unique_ptr<EnemyBehavior>()> makeEnemyBehavior{};
+    std::optional<int> maxTrainDurability{};  // Defaults to starting durability.
 };
 
 enum class Phase { Idle, RoundStart, Player, Enemy, RoundEnd, Finished };
@@ -101,6 +130,9 @@ struct View {
     std::vector<CardView> hand;
     std::size_t drawCount, discardCount;
     std::optional<Intent> intent;
+    std::optional<Id> roleId{};
+    std::vector<Id> relicIds{};
+    int parts = 0, pendingTrainShield = 0, maxTrainDurability = 0;
 };
 
 enum class EventType {
@@ -145,12 +177,17 @@ private:
         int energy = 0;
         bool ended = false;
         std::vector<Card> draw, hand, discard;
+        std::optional<Id> roleId;
+        std::vector<Id> relicIds;
+        std::shared_ptr<const PlayerAbility> ability;
+        int parts = 0, pendingTrainShield = 0;
     };
     Id id_ = 0;
     std::uint64_t version_ = 0, round_ = 0, sequence_ = 0;
     Phase phase_ = Phase::Idle;
     std::map<Id, PlayerState> players_;
     Unit train_{}, enemy_{};
+    int maxTrainDurability_ = 0;
     std::map<Id, Definition> definitions_;
     std::vector<Intent> intents_;
     std::shared_ptr<const EnemyBehavior> behavior_;  // The pending turn reuses this battle's strategy.
