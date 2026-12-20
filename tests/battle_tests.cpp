@@ -71,7 +71,80 @@ std::vector<Id> hand(const View& view) {
     return ids;
 }
 
+// Test-only observation and fault injection, independent of any enemy's rules.
+struct IntentProbe {
+    Intent answer;
+    std::vector<IntentContext> calls{};
+    int created = 0;
+};
+
+struct StubBehavior final : EnemyBehavior {
+    IntentProbe& probe;
+    explicit StubBehavior(IntentProbe& p) : probe(p) { ++probe.created; }
+    Intent chooseIntent(const IntentContext& context) const override {
+        probe.calls.push_back(context);
+        return probe.answer;
+    }
+};
+
+void behaviorScenario() {
+    const Actor pilot{Kind::Player, 71}, car{Kind::Train, 82};
+    const Action action{me.battleId, pilot.id};
+    auto s = example();
+    s.players.front().unit.actor = pilot;
+    s.train.actor = car;
+    s.intents.clear();
+    IntentProbe probe{{car, 2}};
+    s.makeEnemyBehavior = [&] { return std::make_unique<StubBehavior>(probe); };
+    Battle b;
+    const auto start = b.start(s);
+    const auto first = ok(start);
+    CHECK(probe.created == 1 && probe.calls.size() == 1);
+    const auto initial = probe.calls.front();
+    CHECK(initial.round == 1 && initial.player.actor == pilot && initial.train.actor == car);
+    CHECK(initial.enemy.actor == enemy && initial.enemy.health == 28);
+    CHECK(first.intent && first.intent->target == car && first.intent->damage == 2);
+    CHECK(count(start, EventType::Announced) == 1 && start.events.size() >= 3);
+    const auto& announcement = start.events[start.events.size() - 2];
+    CHECK(start.events[start.events.size() - 3].type == EventType::Drew);
+    CHECK(announcement.type == EventType::Announced && announcement.source == enemy);
+    CHECK(announcement.target == car && announcement.after == 2);
+    CHECK(start.events.back().type == EventType::PhaseChanged);
+    CHECK(start.events.back().after == static_cast<int>(Phase::Player));
+
+    probe.answer = {pilot, 1};
+    CHECK(b.view(action).value().intent.value().target == car);
+    const auto gas = b.play(action, first.hand[3].card.instance, enemy);
+    CHECK(ok(gas).intent.value().target == car && count(gas, EventType::Announced) == 0);
+    CHECK(probe.calls.size() == 1);
+    const auto turn = b.endTurn(action);
+    const auto second = ok(turn);
+    CHECK(probe.created == 1 && probe.calls.size() == 2 && probe.calls.back().round == 2);
+    CHECK(probe.calls.back().train.health == 10 && probe.calls.back().enemy.health == 24);
+    CHECK(probe.calls.back().enemy.poison == 3 && second.train.health == 10);
+    CHECK(count(turn, EventType::Announced) == 1);
+    CHECK(second.intent && second.intent->target == pilot && second.intent->damage == 1);
+    probe.answer = {car, 0};
+    const auto third = ok(b.endTurn(action));
+    CHECK(third.player.health == 13 && third.train.health == 10);
+    CHECK(third.intent && third.intent->target == car && third.intent->damage == 0);
+    CHECK(probe.created == 1 && probe.calls.size() == 3);
+
+    // Reusing the setup creates another instance. A poison kill skips the next choice.
+    Battle other;
+    s.enemy.health = 4;
+    probe.answer = {car, 2};
+    const auto opening = ok(other.start(s));
+    CHECK(probe.created == 2 && probe.calls.size() == 4 && probe.calls.back().round == 1);
+    ok(other.play(action, opening.hand[3].card.instance, enemy));
+    const auto victory = other.endTurn(action);
+    CHECK(ok(victory).train.health == 12 && victory.result && victory.result->outcome == Outcome::Victory);
+    CHECK(count(victory, EventType::AttackCancelled) == 1);
+    CHECK(count(victory, EventType::Announced) == 0 && probe.calls.size() == 4);
+}
+
 void scenario() {
+    behaviorScenario();
     Battle b;
     const auto start = b.start(example());
     auto v = ok(start);
@@ -148,6 +221,18 @@ void setup() {
     s = example();
     s.definitions.erase(Guard);
     denied(b.start(s), Error::InvalidSetup);
+    s = example();
+    s.intents.back().damage = -1;
+    denied(b.start(s), Error::InvalidSetup);
+    s.intents.clear();
+    denied(b.start(s), Error::InvalidSetup);
+    s.makeEnemyBehavior = [] { return std::unique_ptr<EnemyBehavior>{}; };
+    denied(b.start(s), Error::InvalidSetup);
+    IntentProbe probe{{train, 0}};
+    s.makeEnemyBehavior = [&] { return std::make_unique<StubBehavior>(probe); };
+    s.intents = {{train, 1}};
+    denied(b.start(s), Error::InvalidSetup);
+    CHECK(probe.created == 0);
     CHECK(!b.view(me));
     const auto start = b.start(example());
     CHECK(ok(start).version == 1 && start.events.front().sequence == 1);
@@ -285,7 +370,64 @@ void invalidPlayer() {
     CHECK(accepted.events.front().sequence == start.events.back().sequence + 1);
 }
 
+void sameStep(const Reply& left, const Reply& right) {
+    sameState(ok(left), ok(right));
+    CHECK(left.events.size() == right.events.size());
+    for (std::size_t j = 0; j < left.events.size(); ++j) {
+        const auto& x = left.events[j];
+        const auto& y = right.events[j];
+        CHECK(x.sequence == y.sequence && x.type == y.type);
+        CHECK(x.source == y.source && x.target == y.target && x.before == y.before && x.after == y.after);
+        CHECK(x.card.has_value() == y.card.has_value());
+        if (x.card) CHECK(x.card->instance == y.card->instance && x.card->definition == y.card->definition);
+    }
+}
+
+void intentRollback() {
+    auto fixed = example();
+    fixed.players.front().deck = {Shot, Guard, Fortify, Gas};
+    fixed.players.front().preset.reset();  // Shuffle on start and every subsequent round.
+    fixed.intents = {{train, 1}};
+    auto dynamic = fixed;
+    dynamic.intents.clear();
+    IntentProbe probe{{train, 1}};
+    dynamic.makeEnemyBehavior = [&] { return std::make_unique<StubBehavior>(probe); };
+    Battle b, control;
+    const std::vector<Intent> invalid{
+        {enemy, 0}, {{Kind::Player, 999}, 1}, {{Kind::Train, player.id}, 2}, {train, -1}};
+    for (const auto& intent : invalid) {
+        probe.answer = intent;
+        denied(b.start(dynamic), Error::InvalidIntent);
+        CHECK(!b.view(me));
+    }
+    probe.answer = fixed.intents.front();
+    const auto start = b.start(dynamic);
+    sameStep(start, control.start(fixed));
+    CHECK(start.events.front().sequence == 1 && start.state->version == 1);
+    const auto& cards = start.state->hand;
+    const auto gas = std::find_if(cards.begin(), cards.end(), [](const CardView& c) {
+        return c.card.definition == Gas;
+    });
+    CHECK(gas != cards.end());
+    sameStep(b.play(me, gas->card.instance, enemy), control.play(me, gas->card.instance, enemy));
+    const auto before = b.view(me).value();
+    for (const auto& intent : invalid) {
+        probe.answer = intent;
+        denied(b.endTurn(me), Error::InvalidIntent);
+        sameState(before, b.view(me).value());
+        CHECK(probe.calls.back().round == 2 && probe.calls.back().train.health == 11);
+        CHECK(probe.calls.back().enemy.health == 24 && probe.calls.back().enemy.poison == 3);
+    }
+    probe.answer = fixed.intents.front();
+    for (int i = 0; i < 5; ++i) {
+        const auto retry = b.endTurn(me);
+        sameStep(retry, control.endTurn(me));
+        CHECK(count(retry, EventType::Shuffled) == 1);
+    }
+}
+
 void rejection() {
+    intentRollback();
     Battle b;
     Battle control;
     auto s = example();
@@ -469,16 +611,7 @@ void replay() {
     }
     CHECK(differs);
     for (int i = 0; i < 12; ++i) {
-        sameState(ok(left), ok(right));
-        CHECK(left.events.size() == right.events.size());
-        for (std::size_t j = 0; j < left.events.size(); ++j) {
-            const auto& x = left.events[j];
-            const auto& y = right.events[j];
-            CHECK(x.sequence == y.sequence && x.type == y.type);
-            CHECK(x.source == y.source && x.target == y.target && x.before == y.before && x.after == y.after);
-            CHECK(x.card.has_value() == y.card.has_value());
-            if (x.card) CHECK(x.card->instance == y.card->instance && x.card->definition == y.card->definition);
-        }
+        sameStep(left, right);
         auto copy = a.view(me).value();
         copy.hand.clear();
         sameState(a.view(me).value(), b.view(me).value());
