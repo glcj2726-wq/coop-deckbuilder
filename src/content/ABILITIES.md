@@ -23,12 +23,14 @@ Context snapshot{{battle::Kind::Player, 7}, {battle::Kind::Train, 8},
                  {battle::Kind::Enemy, 9}, 2, 10, 12, 1};
 battle::Event played{1, battle::EventType::Played, snapshot.owner, snapshot.enemy,
                      0, 0, battle::Card{6, 17}};
+snapshot.playedEffects = {{battle::EffectType::Shield, battle::Recipient::Train, 6},
+                          {battle::EffectType::Damage, battle::Recipient::SelectedEnemy, 6}};
 const auto plan = loadout.onEvent(snapshot, played);
 // 第三个零件自动消耗。列车 10/12，故 nextParts 为 0，Repair 请求量为 2。
 ```
 
 - 每场每名玩家创建一个 Loadout，按装备顺序传入不同遗物。首版同一遗物不可重复装备。核心保存零件和延迟护盾，以固定玩家顺序分发事件，先角色后遗物。每个事件每人分发一次，重播 UI 不再触发。规则无副作用，调用方负责去重和回滚。
-- 使用事件发生时的 Context。尤其要在回合结束、新回合恢复能量前读取剩余能量。回合结束返回的最终 View 已经进入下一回合。不能从最终快照反推。
+- 使用事件发生时的 Context。Played 时传入本次实际执行的 playedEffects，其他事件留空。升级牌和临时牌不回查全局牌库，同一张牌重复护车或施毒分别只计一次。尤其要在回合结束、新回合恢复能量前读取剩余能量。回合结束返回的最终 View 已经进入下一回合。不能从最终快照反推。
 - 核心在事务内写回 nextParts，依次执行 requests，每项后检查终局。衍生效果不重新发送 Played。非法出牌没有事件，致胜只发 PlayAccepted 而无 Played，因此不叠加能力。
 - 催化需要核心先验证回合、牌实例归属、费用和目标，再调用 loadout.catalyst(enemy)。空结果拒绝且不扣费、不移牌。有效时原子清毒并按消耗前层数结算普通伤害。例：6 层毒、4 盾，伤害 12，抵扣后扣 8 血。新施加的毒仍在回合结束正常结算。核心支持前不把 8 号牌加入奖励或开局，建议先作为研究员专属奖励试用。
 - 接入仍需核心提供列车耐久上限、玩家角色与装备、本场零件计数、触发时点和特殊效果执行接口。类型名仅限 content 内部，公共接口由组长协调。
@@ -41,4 +43,4 @@ rewardPool 返回当前角色初始牌种去重后的候选 ID，工程师 1–6
 
 ## Windows 复验
 
-仓库根目录运行 `./scripts/build.ps1 -TestsOnly`。新增六组测试覆盖零件和耐久上限、引爆准入与预览、三遗物同装备、致胜牌、空装备和零能量、角色展示和奖励。equipment 和 finisher 使用 Battle 的真实事件验证追加请求。未模拟核心回写、UI 和联机。
+仓库根目录运行 `./scripts/build.ps1 -TestsOnly`。七组能力测试覆盖零件和耐久上限、引爆准入与预览、三遗物同装备、致胜牌、空装备和零能量、角色展示和奖励。equipment 和 finisher 使用 Battle 的真实事件验证追加请求。未模拟核心回写、UI 和联机。

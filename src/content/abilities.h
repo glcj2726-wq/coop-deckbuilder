@@ -33,6 +33,7 @@ struct Plan {
 struct Context {
     battle::Actor owner, train, enemy;
     int parts, durability, maxDurability, energy;
+    std::vector<battle::Effect> playedEffects{}; // Actual effects for Played only.
 };
 
 // One instance per player. Core stores counters and dispatches each event once.
