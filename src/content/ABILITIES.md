@@ -1,6 +1,6 @@
 # 角色与遗物接入指南
 
-苏健宇 · 对应 [Issue #7](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7)。角色数值与触发时点为联调提案。
+苏健宇 · [触发时点与职责约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7887450888) · [核心契约](../../docs/INTERFACES.md)
 
 ## 当前能用的部分
 
@@ -12,9 +12,15 @@
 | 研究员 | 主动打出毒素催化 | 预留牌 ID 8，费用 1。消耗全部毒层，每层造成 2 点普通伤害，护盾可抵扣 |
 | 废旧装甲 1 | Started | 列车获得 6 盾 |
 | 毒液增幅器 2 | 自己的 Played | 一张含施毒效果的牌额外施毒 1 层，复合牌仅一次 |
-| 应急电池 3 | RoundEnded | 持有者有剩余能量时，记录下回合清盾后给列车加 3 盾。等待组长确认 |
+| 应急电池 3 | RoundEnded | 持有者有剩余能量时，记录奖励，下回合清盾后给列车加 3 盾 |
 
-## 核心对接
+## 核心已提供什么
+
+[`battle.h`](../core/battle.h) 已提供 `PlayerSetup.roleId / relicIds / makePlayerAbility`、`Setup.maxTrainDurability` 和 `View` 的零件与待发护盾字段。核心能创建并保存能力对象，尚未调用其 `onEvent`。
+
+内容层适配时区分两个类型。`battle::AbilityContext` 提供事件发生时的单位和实际牌效，`content::Context` 是 `Loadout` 的输入。基线 `1414aec` 只有前者含 `playedEffects`，[#19](https://github.com/glcj2726-wq/coop-deckbuilder/pull/19) 在内容层补充该字段。以所在分支的 [abilities.h](abilities.h) 为准。`Loadout` 只产出计划，不能把它直接当作 `battle::PlayerAbility` 传给工厂。
+
+## 单独调用内容规则
 
 ```cpp
 using namespace content;
@@ -27,11 +33,13 @@ const auto plan = loadout.onEvent(snapshot, played);
 // 第三个零件自动消耗。列车 10/12，故 nextParts 为 0，Repair 请求量为 2。
 ```
 
+### 后续联调要求
+
 - 每场每名玩家创建一个 Loadout，按装备顺序传入不同遗物。首版同一遗物不可重复装备。核心保存零件和延迟护盾，以固定玩家顺序分发事件，先角色后遗物。每个事件每人分发一次，重播 UI 不再触发。规则无副作用，调用方负责去重和回滚。
 - 使用事件发生时的 Context。尤其要在回合结束、新回合恢复能量前读取剩余能量。回合结束返回的最终 View 已经进入下一回合。不能从最终快照反推。
 - 核心在事务内写回 nextParts，依次执行 requests，每项后检查终局。衍生效果不重新发送 Played。非法出牌没有事件，致胜只发 PlayAccepted 而无 Played，因此不叠加能力。
 - 催化需要核心先验证回合、牌实例归属、费用和目标，再调用 loadout.catalyst(enemy)。空结果拒绝且不扣费、不移牌。有效时原子清毒并按消耗前层数结算普通伤害。例：6 层毒、4 盾，伤害 12，抵扣后扣 8 血。新施加的毒仍在回合结束正常结算。核心支持前不把 8 号牌加入奖励或开局，建议先作为研究员专属奖励试用。
-- 接入仍需核心提供列车耐久上限、玩家角色与装备、本场零件计数、触发时点和特殊效果执行接口。类型名仅限 content 内部，公共接口由组长协调。
+- 内容层将 `Plan` 转成 `battle::AbilityPlan`。当前核心请求类型仅覆盖加车盾、施毒、维修和延迟加盾。`Detonate` 仍属特殊牌提案，不能映射成普通施毒请求。
 
 ## UI 和冒险
 
