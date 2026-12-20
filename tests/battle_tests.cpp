@@ -50,6 +50,21 @@ void denied(const Reply& reply, Error expected) {
     CHECK(!reply.result && reply.events.empty() && !reply.state);
 }
 
+void checkAccepted(const Reply& r, Actor source, Card card, Actor selected = {}) {
+    CHECK(count(r, EventType::PlayAccepted) == 1);
+    const auto& e = r.events.front();
+    CHECK(e.type == EventType::PlayAccepted && e.source == source && e.target == selected);
+    CHECK(e.card && e.card->definition == card.definition && e.card->instance == card.instance);
+}
+
+void sameEffects(const std::vector<Effect>& actual, const std::vector<Effect>& expected) {
+    CHECK(actual.size() == expected.size());
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        CHECK(actual[i].type == expected[i].type && actual[i].recipient == expected[i].recipient);
+        CHECK(actual[i].amount == expected[i].amount);
+    }
+}
+
 std::vector<Id> hand(const View& view) {
     std::vector<Id> ids;
     for (const auto& c : view.hand) ids.push_back(c.card.definition);
@@ -67,8 +82,13 @@ void scenario() {
     CHECK(hand(v) == std::vector<Id>({Shot, Guard, Fortify, Gas}));
     CHECK(v.intent && v.intent->target == train && v.intent->damage == 10);
     CHECK(v.hand[0].choices == std::vector<Actor>{enemy} && v.hand[1].choices.empty());
+    sameEffects(v.hand[1].effects, {{EffectType::Shield, Recipient::Self, 5}});
+    CHECK(v.hand[2].choices.empty());
+    sameEffects(v.hand[2].effects, {{EffectType::Shield, Recipient::Train, 6}});
+    sameEffects(v.hand[3].effects, {{EffectType::Poison, Recipient::SelectedEnemy, 4}});
     const auto first = b.play(me, v.hand[2].card.instance);
-    CHECK(first.events.size() == 4 && first.events.back().target == train);
+    checkAccepted(first, player, v.hand[2].card);
+    CHECK(first.events.size() == 5 && first.events.back().target == train);
     CHECK(first.events.front().sequence == start.events.back().sequence + 1);
     CHECK(ok(first).train.shield == 6 && count(first, EventType::Played) == 1);
     ok(b.play(me, v.hand[3].card.instance, enemy));
@@ -101,6 +121,7 @@ void scenario() {
     CHECK(last.result->playerHealth == 14 && last.result->durability == 8);
     CHECK(!v.intent && v.enemy.health == 0 && v.round == 2);
     CHECK(count(last, EventType::AttackCancelled) == 1);
+    CHECK(count(last, EventType::PlayAccepted) == 0);
     CHECK(count(last, EventType::RoundEnded) == 0 && count(last, EventType::Health) == 1);
     CHECK(last.events.back().type == EventType::Finished);
     denied(b.endTurn(me), Error::Finished);
@@ -143,6 +164,7 @@ void instances() {
     CHECK(first.definition == second.definition && first.instance != second.instance);
     const auto r = b.play(me, second.instance, enemy);
     const auto now = ok(r);
+    checkAccepted(r, player, second, enemy);
     CHECK(now.energy == 2 && now.enemy.health == 23 && now.discardCount == 1);
     CHECK(now.hand.size() == 3 && now.hand.front().card.instance == first.instance);
     CHECK(count(r, EventType::Played) == 1 && count(r, EventType::Energy) == 1);
@@ -164,6 +186,7 @@ void sameState(const View& a, const View& b) {
     for (std::size_t i = 0; i < a.hand.size(); ++i) {
         CHECK(a.hand[i].card.instance == b.hand[i].card.instance);
         CHECK(a.hand[i].cost == b.hand[i].cost && a.hand[i].choices == b.hand[i].choices);
+        sameEffects(a.hand[i].effects, b.hand[i].effects);
     }
 }
 
@@ -216,11 +239,12 @@ void playerId() {
     const auto shielded = ok(fortify);
     CHECK(shielded.energy == 2 && shielded.hand.size() == 3 && shielded.discardCount == 1);
     CHECK(shielded.train.shield == 6 && shielded.player.shield == 0);
-    CHECK(fortify.events.size() == 4);
-    CHECK(fortify.events[0].type == EventType::Energy && fortify.events[0].target == pilot);
-    CHECK(fortify.events[1].type == EventType::Discarded && fortify.events[1].source == pilot);
-    CHECK(fortify.events[2].type == EventType::Shield && fortify.events[2].target == train);
-    CHECK(fortify.events[3].type == EventType::Played && fortify.events[3].source == pilot);
+    checkAccepted(fortify, pilot, first.hand[0].card);
+    CHECK(fortify.events.size() == 5);
+    CHECK(fortify.events[1].type == EventType::Energy && fortify.events[1].target == pilot);
+    CHECK(fortify.events[2].type == EventType::Discarded && fortify.events[2].source == pilot);
+    CHECK(fortify.events[3].type == EventType::Shield && fortify.events[3].target == train);
+    CHECK(fortify.events[4].type == EventType::Played && fortify.events[4].source == pilot);
 
     const auto guard = ok(b.play(action, first.hand[1].card.instance));
     CHECK(guard.player.shield == 5 && guard.train.shield == 6 && guard.energy == 1);
@@ -341,6 +365,7 @@ void shields() {
     Battle b;
     auto v = ok(b.start(s));
     CHECK(v.player.shield == 2 && v.train.shield == 12 && v.enemy.shield == 7);
+    sameEffects(v.hand[0].effects, {{EffectType::Damage, Recipient::SelectedEnemy, 5}});
     v = ok(b.play(me, v.hand[0].card.instance, enemy));
     CHECK(v.enemy.health == 28 && v.enemy.shield == 2);
     v = ok(b.play(me, v.hand[0].card.instance));
@@ -389,16 +414,38 @@ void lethal() {
     for (int health : {5, 6}) {
         s.enemy.health = health;
         Battle b;
-        const auto v = ok(b.start(s));
-        const auto id = v.hand.front().card.instance;
+        const auto start = b.start(s);
+        const auto v = ok(start);
+        const auto& combo = v.hand.front();
+        const auto id = combo.card.instance;
+        CHECK(combo.cost == 1 && combo.choices == std::vector<Actor>{enemy});
+        sameEffects(combo.effects, {{EffectType::Damage, Recipient::SelectedEnemy, 5},
+                                    {EffectType::Shield, Recipient::Train, 6}});
+        auto copy = b.view(me).value();
+        sameState(v, copy);
+        copy.hand.front().effects.front().amount = 99;
+        copy.hand.front().effects.pop_back();
+        sameState(v, b.view(me).value());
         denied(b.play(me, id, train), Error::InvalidTarget);
         sameState(v, b.view(me).value());
         const auto r = b.play(me, id, enemy);
         const auto next = ok(r);
+        checkAccepted(r, player, combo.card, enemy);
+        CHECK(r.events.front().sequence == start.events.back().sequence + 1);
+        CHECK(r.events.size() == 6);
+        CHECK(r.events[1].type == EventType::Energy && r.events[2].type == EventType::Discarded);
+        CHECK(r.events[3].type == EventType::Health && r.events[3].target == enemy);
+        CHECK(next.version == v.version + 1 && next.energy == v.energy - 1);
         CHECK(next.enemy.health == health - 5);
         CHECK(next.train.shield == (health == 5 ? 0 : 6));
         CHECK(count(r, EventType::Played) == (health == 5 ? 0u : 1u));
-        if (health == 5) CHECK(r.result && r.result->outcome == Outcome::Victory);
+        if (health == 5) {
+            CHECK(r.events[4].type == EventType::PhaseChanged && r.events[5].type == EventType::Finished);
+            CHECK(r.result && r.result->outcome == Outcome::Victory);
+        } else {
+            CHECK(r.events[4].type == EventType::Shield && r.events[4].target == train);
+            CHECK(r.events[5].type == EventType::Played && r.events[5].target == enemy);
+        }
     }
 }
 

@@ -73,6 +73,8 @@ struct CardView {
     int cost;
     // Empty for automatic effects. Otherwise choose exactly one target.
     std::vector<Actor> choices;
+    // Ordered preview by value, before mitigation or early battle termination.
+    std::vector<Effect> effects;
 };
 struct View {
     Id battleId;
@@ -88,12 +90,13 @@ struct View {
 
 enum class EventType {
     Started, PhaseChanged, Energy, Shuffled, Drew, Discarded, Announced,
-    Shield, Health, Poison, Played, Ended, AttackCancelled, RoundEnded, Finished
+    Shield, Health, Poison, Played, Ended, AttackCancelled, RoundEnded, Finished,
+    PlayAccepted  // First event of every valid play, including the winning play.
 };
 struct Event {
     std::uint64_t sequence;
     EventType type;
-    Actor source, target;
+    Actor source, target;  // PlayAccepted uses Actor{} when no target was selected.
     // Numeric changes, phase transitions, or the announced damage.
     int before, after;
     std::optional<Card> card;

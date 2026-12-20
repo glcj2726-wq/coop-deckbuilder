@@ -8,7 +8,19 @@
 - 玩家身份取自 `unit.actor.id`，与列表下标无关。核心以该 ID 保存角色、能量、结束标记和各自的手牌、抽牌堆、弃牌堆。敌人若预告攻击玩家，目标也要使用这个 ID。
 - 开局后，`view`、`play`、`endTurn` 都通过 `Action{battleId, playerId}` 定位玩家。战斗编号正确但玩家 ID 不存在时，查询返回空，操作返回 `WrongPlayer`，不会创建玩家、改变状态或产生事件。`View.player` 仍表示查看者本人，`Result` 仍按单人结算。
 
-可参考[测试中的 `example` 和 `playerId`](../tests/battle_tests.cpp)。下文是跨模块交接草案，其中的多人、遗物和冒险流程尚未实现。
+可参考[测试中的 `example` 和 `playerId`](../tests/battle_tests.cpp)。
+
+## 已实现 · 手牌预览与出牌事件
+
+`Battle::view` 和成功操作的 `Reply.state` 都按结算顺序提供 `CardView.effects`。每项 `Effect` 包含类型 `type`、目标语义 `recipient` 和当前数值 `amount`。快照按值返回，修改本地副本不会改变战斗。预览给出护盾抵扣前的伤害，终局还会截断后续效果。实际变化看事件和新快照。
+
+- `SelectedEnemy` 要求从 `choices` 选一个敌人。`Self` 和 `Train` 自动指向出牌者和共享列车。只有自动效果时调用 `play(action, instance)`，省略目标。
+- `play` 校验通过后，首个事件是唯一一次 `PlayAccepted`，随后才扣费、移牌并结算。`source` 是出牌者，`card` 含牌种和实例 ID，`target` 是手选目标，未手选时为 `Actor{}`（`System, 0`）。自动效果的实际目标见对应效果事件。
+- 仅当全部基础效果完成且战斗继续时发一次 `Played`。拒绝操作只返回错误，不改变战况、版本或事件序号。
+
+[组合牌测试 `lethal`](../tests/battle_tests.cpp) 预览为 `Damage(SelectedEnemy, 5)` → `Shield(Train, 6)`。用这张 1 费牌攻击无盾敌人时，两种情况都先收到 `PlayAccepted → Energy → Discarded → Health`。敌人原有 6 血时接着收到 `Shield → Played`，原有 5 血时则收到 `PhaseChanged → Finished`，列车不加盾。
+
+以下为跨模块交接草案，多人、遗物和冒险流程尚未实现。
 
 ## 谁保存什么
 
