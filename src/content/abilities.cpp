@@ -82,11 +82,11 @@ Plan Loadout::onEvent(const Context& s, const Event& event) const {
     if (s.durability == 0) return plan;
     bool poison = false;
     if (event.type == EventType::Played) {
-        if (!(event.source == s.owner) || !event.card || event.card->definition == catalystId)
+        if (!(event.source == s.owner) || !event.card)
             return plan;
-        const auto& effects = catalog().definitions.at(event.card->definition).effects;
         bool protects = false;
-        for (const auto& e : effects) {
+        for (const auto& e : s.playedEffects) {
+            if (e.amount <= 0) continue;
             protects |= e.type == EffectType::Shield && e.recipient == Recipient::Train;
             poison |= e.type == EffectType::Poison && e.recipient == Recipient::SelectedEnemy;
         }
