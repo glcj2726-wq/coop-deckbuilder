@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
 #include <vector>
@@ -43,6 +45,17 @@ struct Intent {
     Actor target;
     int damage;
 };
+struct IntentContext {
+    std::uint64_t round;
+    Unit player, train, enemy;
+};
+
+class EnemyBehavior {
+public:
+    virtual ~EnemyBehavior() = default;
+    // Stateless and deterministic. The context is valid only during this call.
+    virtual Intent chooseIntent(const IntentContext& context) const = 0;
+};
 
 struct PlayerSetup {
     Unit unit;
@@ -55,8 +68,10 @@ struct Setup {
     std::vector<PlayerSetup> players;  // Exactly one entry in this prototype.
     Unit train, enemy;
     std::map<Id, Definition> definitions;
-    std::vector<Intent> intents;  // Fixed cycle for this single-enemy prototype.
+    std::vector<Intent> intents;
     std::uint32_t seed = 0;
+    // Provide either a nonempty fixed cycle or a factory for a fresh behavior.
+    std::function<std::unique_ptr<EnemyBehavior>()> makeEnemyBehavior{};
 };
 
 enum class Phase { Idle, RoundStart, Player, Enemy, RoundEnd, Finished };
@@ -104,7 +119,8 @@ struct Event {
 
 enum class Error {
     None, AlreadyStarted, InvalidSetup, InvalidPreset, NotStarted, WrongBattle,
-    WrongPlayer, Finished, WrongPhase, NotInHand, InsufficientEnergy, InvalidTarget
+    WrongPlayer, Finished, WrongPhase, NotInHand, InsufficientEnergy, InvalidTarget,
+    InvalidIntent
 };
 struct Reply {
     Error error = Error::None;
@@ -137,6 +153,7 @@ private:
     Unit train_{}, enemy_{};
     std::map<Id, Definition> definitions_;
     std::vector<Intent> intents_;
+    std::shared_ptr<const EnemyBehavior> behavior_;  // The pending turn reuses this battle's strategy.
     std::optional<Intent> announced_;
     std::mt19937 shuffleRng_;
     std::vector<Event> events_;
@@ -150,7 +167,8 @@ private:
     void change(int& value, int next, EventType type, Actor source, Actor target,
                 std::optional<Card> card = std::nullopt);
     void shuffle(PlayerState& player);
-    void beginRound(PlayerState& player);
+    Reply beginRound(PlayerState& player);
+    Reply resolveTurn(PlayerState& player);
     void apply(PlayerState& player, const Effect& effect, Card card);
     void damage(Unit& target, int amount, Actor source, std::optional<Card> card = std::nullopt);
     bool finishIfNeeded(const PlayerState& player);

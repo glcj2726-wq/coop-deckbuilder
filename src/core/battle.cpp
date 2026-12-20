@@ -25,6 +25,10 @@ bool valid(const Effect& e) {
     return false;
 }
 
+bool validIntent(const Intent& intent, Actor player, Actor train) {
+    return intent.damage >= 0 && (intent.target == player || intent.target == train);
+}
+
 bool validSetup(const Setup& s) {
     const auto unitOk = [](const Unit& unit, Kind kind) {
         return unit.actor.kind == kind && unit.actor.id != 0 && unit.health > 0 &&
@@ -33,12 +37,13 @@ bool validSetup(const Setup& s) {
     if (s.players.size() != 1) return false;
     const auto& player = s.players.front();
     if (!s.battleId || !unitOk(player.unit, Kind::Player) || !unitOk(s.train, Kind::Train) ||
-        !unitOk(s.enemy, Kind::Enemy) || player.deck.empty() || s.intents.empty()) {
+        !unitOk(s.enemy, Kind::Enemy) || player.deck.empty()) {
         return false;
     }
+    const bool fixed = !s.intents.empty();
+    if (fixed == static_cast<bool>(s.makeEnemyBehavior)) return false;
     for (const auto& intent : s.intents) {
-        if (intent.damage < 0 ||
-            !(intent.target == player.unit.actor || intent.target == s.train.actor)) return false;
+        if (!validIntent(intent, player.unit.actor, s.train.actor)) return false;
     }
     for (const auto& [id, def] : s.definitions) {
         if (!id || def.cost < 0 || def.effects.empty() ||
@@ -70,22 +75,29 @@ Reply Battle::start(const Setup& setup) {
         order = *config.preset;
     }
 
-    id_ = setup.battleId;
-    auto& player = players_.try_emplace(config.unit.actor.id).first->second;
+    // Keep this battle idle until the first announcement succeeds.
+    Battle next;
+    if (setup.makeEnemyBehavior) {
+        next.behavior_ = setup.makeEnemyBehavior();
+        if (!next.behavior_) return reject(Error::InvalidSetup);
+    }
+    next.id_ = setup.battleId;
+    auto& player = next.players_.try_emplace(config.unit.actor.id).first->second;
     player.unit = config.unit;
-    train_ = setup.train;
-    enemy_ = setup.enemy;
-    definitions_ = setup.definitions;
-    intents_ = setup.intents;
-    shuffleRng_.seed(setup.seed);
+    next.train_ = setup.train;
+    next.enemy_ = setup.enemy;
+    next.definitions_ = setup.definitions;
+    next.intents_ = setup.intents;
+    next.shuffleRng_.seed(setup.seed);
     // The back of the draw pile is the next card. Assign IDs before shuffling.
     for (std::size_t i = order.size(); i > 0; --i) {
         player.draw.push_back({order[i - 1], static_cast<Id>(i)});
     }
-    emit(EventType::Started);
-    if (!config.preset) shuffle(player);
-    beginRound(player);
-    return accepted(player);
+    next.emit(EventType::Started);
+    if (!config.preset) next.shuffle(player);
+    auto reply = next.beginRound(player);
+    if (reply.error == Error::None) *this = std::move(next);
+    return reply;
 }
 
 std::optional<View> Battle::view(Action viewer) const {
@@ -158,7 +170,7 @@ void Battle::shuffle(PlayerState& player) {
     emit(EventType::Shuffled, {}, player.unit.actor);
 }
 
-void Battle::beginRound(PlayerState& player) {
+Reply Battle::beginRound(PlayerState& player) {
     changePhase(Phase::RoundStart);
     if (++round_ > 1) {
         change(player.unit.shield, 0, EventType::Shield, {}, player.unit.actor);
@@ -177,9 +189,14 @@ void Battle::beginRound(PlayerState& player) {
         player.hand.push_back(card);
         emit(EventType::Drew, {}, player.unit.actor, 0, 0, card);
     }
-    announced_ = intents_[(round_ - 1) % intents_.size()];
+    const Intent intent = behavior_
+        ? behavior_->chooseIntent({round_, player.unit, train_, enemy_})
+        : intents_[(round_ - 1) % intents_.size()];
+    if (!validIntent(intent, player.unit.actor, train_.actor)) return reject(Error::InvalidIntent);
+    announced_ = intent;
     emit(EventType::Announced, enemy_.actor, announced_->target, 0, announced_->damage);
     changePhase(Phase::Player);
+    return accepted(player);
 }
 
 void Battle::damage(Unit& target, int amount, Actor source, std::optional<Card> card) {
@@ -252,7 +269,16 @@ Reply Battle::play(Action actor, Id instance, std::optional<Actor> target) {
 Reply Battle::endTurn(Action actor) {
     const Error error = check(actor);
     if (error != Error::None) return reject(error);
-    auto& player = players_.at(actor.playerId);
+    if (!behavior_) return resolveTurn(players_.at(actor.playerId));
+
+    // Only a dynamic choice can fail after damage, discards and shuffling.
+    Battle next = *this;
+    auto reply = next.resolveTurn(next.players_.at(actor.playerId));
+    if (reply.error == Error::None) *this = std::move(next);
+    return reply;
+}
+
+Reply Battle::resolveTurn(PlayerState& player) {
     const auto source = player.unit.actor;
     player.ended = true;
     emit(EventType::Ended, source);
@@ -282,8 +308,7 @@ Reply Battle::endTurn(Action actor) {
 
     changePhase(Phase::RoundEnd);
     emit(EventType::RoundEnded);
-    beginRound(player);
-    return accepted(player);
+    return beginRound(player);
 }
 
 }  // namespace battle

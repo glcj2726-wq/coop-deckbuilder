@@ -20,6 +20,28 @@
 
 [组合牌测试 `lethal`](../tests/battle_tests.cpp) 预览为 `Damage(SelectedEnemy, 5)` → `Shield(Train, 6)`。用这张 1 费牌攻击无盾敌人时，两种情况都先收到 `PlayAccepted → Energy → Discarded → Health`。敌人原有 6 血时接着收到 `Shield → Played`，原有 5 血时则收到 `PhaseChanged → Finished`，列车不加盾。
 
+## 已实现 · 敌人意图
+
+每场从两种来源中选一种。旧配置继续用非空的 `Setup.intents` 循环表。接入策略时清空表，在 `Setup` 末尾的 `makeEnemyBehavior` 提供工厂。每次开局由工厂新建一个对象，战斗持有它，后续回合复用。下面的零伤害替身只演示接线，假设 `setup` 已填好玩家、牌组、列车和敌人等其他字段。
+
+```cpp
+struct PreviewStub final : battle::EnemyBehavior {
+    battle::Intent chooseIntent(const battle::IntentContext& ctx) const override {
+        return {ctx.train.actor, 0};
+    }
+};
+
+setup.intents.clear();
+setup.makeEnemyBehavior = [] { return std::make_unique<PreviewStub>(); };
+battle::Battle fight;
+auto reply = fight.start(setup);
+```
+
+- 第一版策略须无状态、确定性、无副作用。只读从 1 开始的 `round` 和 `player`、`train`、`enemy` 三个 `Unit` 值副本。不要保留上下文引用、访问随机源或按调用次数选招。
+- 每回合抽牌后、进入玩家阶段前调用一次。返回的 `target` 必须等于本场玩家或列车的完整 `Actor`，`damage` 必须非负。核心保存到 `View.intent` 并发出一次 `Announced`。查看、出牌和执行都不重选。敌人中毒致死时发出 `AttackCancelled` 并结束战斗。
+- 两种来源都缺失或同时提供、工厂返回空指针、固定表中任一项非法，均返回 `InvalidSetup`。策略返回非法意图则返回 `InvalidIntent`。两类拒绝都不返回快照、事件或结果。
+- 首次选招失败后仍可在原对象上重新 `start`。下一回合选招失败会撤销整次 `endTurn`，包括攻击、毒伤、弃抽牌、洗牌随机数进度、事件序号和版本。上次预告和玩家操作权保留。重试会重新选招，相同输入下确定性策略会给出相同结果。核心无法撤销策略对外部对象的修改。
+
 以下为跨模块交接草案，多人、遗物和冒险流程尚未实现。
 
 ## 谁保存什么
@@ -27,7 +49,7 @@
 - **冒险流程**保存跨战斗的车况、角色、牌组、遗物和进度。v0.1 用固定两战与中间站代替正式章节，后续可换成分支地图。
 - **战斗核心**保存本场玩家、列车、敌人、牌堆、能量、状态和阶段。每个玩家有独立 ID、手牌、牌堆和能量。列车是共享目标。
 - **内容模块**提供角色、卡牌和遗物定义。卡牌定义 ID 表示牌种，实例 ID 区分同名的两张牌。出牌用实例 ID，界面排序变化不影响选牌。
-- **冒险负责人**负责敌人配置和意图决策。意图包含行动、目标和关键数值。若战况能改变意图，行动前要让玩家看到更新。
+- **冒险负责人**负责敌人配置和意图决策。当前意图只有目标和伤害，战况变化可影响下一回合选招。若以后允许改变已预告的行动，需要明确的更新或取消事件。
 - **界面与网络**负责传递操作和展示结果，不自行扣费、改血量或重复触发效果。
 
 ## 一场战斗的四个交接点
