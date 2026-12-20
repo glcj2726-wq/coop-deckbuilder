@@ -99,7 +99,7 @@ std::optional<View> Battle::view(Action viewer) const {
                   player.discard.size(), announced_};
     for (Card card : player.hand) {
         const auto& def = definitions_.at(card.definition);
-        CardView item{card, def.cost, {}};
+        CardView item{card, def.cost, {}, def.effects};
         if (phase_ == Phase::Player && needsTarget(def)) {
             item.choices.push_back(enemy_.actor);
         }
@@ -235,6 +235,7 @@ Reply Battle::play(Action actor, Id instance, std::optional<Actor> target) {
 
     // Validation of the entire action precedes all mutations.
     const Actor source = player.unit.actor;
+    emit(EventType::PlayAccepted, source, target.value_or(Actor{}), 0, 0, card);
     change(player.energy, player.energy - def.cost, EventType::Energy, source, source, card);
     hand.erase(it);
     player.discard.push_back(card);
