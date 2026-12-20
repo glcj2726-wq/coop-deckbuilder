@@ -21,3 +21,5 @@ UI 用 data.names.at(cardView.card.definition) 查询 UTF-8 牌名，用 CardVie
 - 工程师先误选列车，再对敌使用掩护射击。剩 1 能量，结算后列车剩 8 耐久、敌人剩 22 生命。
 - 研究员同样先误选列车，再对敌使用腐蚀弹。剩 1 能量，结算后列车剩 2 耐久、敌人剩 19 生命。
 - 玩家 ID 为 0 时，创建初始牌组应抛出 std::invalid_argument。
+
+[Abilities, relics and UI integration](ABILITIES.md)
