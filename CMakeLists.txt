@@ -9,6 +9,7 @@ target_include_directories(battle_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(battle_core PUBLIC cxx_std_17)
 
 add_subdirectory(src/content)
+add_subdirectory(src/network)
 
 if(BUILD_TESTING)
     add_executable(content_tests tests/content_tests.cpp)

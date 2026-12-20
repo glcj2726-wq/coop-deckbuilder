@@ -22,6 +22,8 @@
 
 CTest 包含工具链检查和 11 组战斗测试。`battle.scenario` 固定前两手牌，第一轮护车后列车剩 8 点耐久，第二轮中毒击杀掠夺者并取消攻击，玩家剩 14 点生命。其余用例覆盖[玩家列表与 ID 校验](docs/INTERFACES.md)、预设牌序、牌实例、非法操作、洗牌、护盾、中毒、胜负和同种子重现。
 
+**双人房间**可在 Windows 完成上述测试构建后运行，见[两个终端联调步骤](docs/NETWORK.md)。控制台使用模拟战斗，独立于图形窗口。
+
 **运行空窗口**需要 [Cocos2d-x 4.0 官方完整发行包](https://digitalocean.cocos2d-x.org/Cocos2D-X/cocos2d-x-4.0.zip)（[官网入口](https://www.cocos.com/cocos2dx-download)）。GitHub 自动源码包缺少配套预编译库。脚本不会下载或安装任何东西。
 
 1. 已有 `third_party/cocos2d-x` 时直接执行下方构建命令。脚本检查版本和关键文件后复用，发现残缺会停止，不会覆盖。
