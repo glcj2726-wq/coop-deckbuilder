@@ -14,7 +14,9 @@
 | [角色与卡牌](src/content/README.md) | 工程师、研究员、7 种牌、两套初始牌组。角色与遗物能独立生成效果请求，核心尚未执行 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
 | [冒险与敌人](src/adventure/README.md) | 掠夺者能按车况选招。第一轮护车会影响第二轮的攻击目标 | [两名角色分别迎战掠夺者](tests/adventure_tests.cpp) |
 
-从 [AGENTS.md](AGENTS.md) 查各模块负责人、开放 PR 和尚待联调的部分。单人章节与双人实战是交付目标。
+**待联调**　核心还没有执行角色与遗物请求。双人核心、按玩家过滤的战况与事件、完整章节和战斗界面仍需接入。分工见 [AGENTS.md](AGENTS.md)。
+
+**分支进度**　[开放 PR](https://github.com/glcj2726-wq/coop-deckbuilder/pulls) 可查正在审查的工作。[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 使用模拟战斗验证房间与通信，[#19](https://github.com/glcj2726-wq/coop-deckbuilder/pull/19) 验证实际牌效判断和基础牌组平衡性。这两项均不在下述测试基线内。
 
 ## 从干净仓库运行
 
