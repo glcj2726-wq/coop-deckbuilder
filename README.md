@@ -6,7 +6,9 @@
 
 ## 当前进度
 
-目前可以在无引擎测试中打完一场单人战斗。图形程序 `CoopDeckbuilder` 打开 960 × 540 的深蓝色窗口，尚不能点击出牌。
+目前 `CoopDeckbuilder` 直接进入工程师对掠夺者的单人战斗。点防御牌自动生效，点指向牌后再点掠夺者，再点原牌可取消。右上角可翻阅战斗日志，胜败后可重开同一种子。尚未接入角色能力、遗物、章节或联机。
+
+默认窗口为 960 × 540，洗牌种子为 2026。构建后可运行 `.\build\win32\Release\CoopDeckbuilder.exe --large --seed 42` 使用 1200 × 720 窗口并更换种子。同一构建中可用相同种子复现牌序。资源随构建复制到程序旁的 `Resources/train`，请保留[素材署名](assets/train/CREDITS.md)。独立的[展示样例](src/app/ui/README.md)仍可单独运行。
 
 | 模块 | 可用内容 | 复验入口 |
 | --- | --- | --- |
@@ -14,9 +16,9 @@
 | [角色与卡牌](src/content/README.md) | 工程师、研究员、7 种牌、两套初始牌组。角色与遗物能独立生成效果请求，核心尚未执行 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
 | [冒险与敌人](src/adventure/README.md) | 掠夺者能按车况选招。第一轮护车会影响第二轮的攻击目标 | [两名角色分别迎战掠夺者](tests/adventure_tests.cpp) |
 
-**待联调**　核心还没有执行角色与遗物请求。双人核心、按玩家过滤的战况与事件、完整章节和战斗界面仍需接入。分工见 [AGENTS.md](AGENTS.md)。
+**待联调**　核心还没有执行角色与遗物请求。双人核心、按玩家过滤的战况与事件、完整章节和双人战斗界面仍需接入。分工见 [AGENTS.md](AGENTS.md)。
 
-**分支进度**　[开放 PR](https://github.com/glcj2726-wq/coop-deckbuilder/pulls) 可查正在审查的工作。[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 使用模拟战斗验证房间与通信，[#19](https://github.com/glcj2726-wq/coop-deckbuilder/pull/19) 验证实际牌效判断和基础牌组平衡性。这两项均不在下述测试基线内。
+**分支进度**　[#19](https://github.com/glcj2726-wq/coop-deckbuilder/pull/19) 的实际牌效判断和基础牌组平衡性测试已纳入基线。[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 使用模拟战斗验证房间与通信，未纳入本分支测试。
 
 ## 从干净仓库运行
 
@@ -28,11 +30,11 @@
 .\scripts\build.ps1 -TestsOnly
 ```
 
-`1414aec` 基线共注册 25 项 CTest，含工具链 1 项、战斗 11 项、内容 9 项（牌组 3 项、能力 6 项）、冒险 4 项。实际数量以所在分支的 CTest 输出为准。
+`00902a9c` 基线共注册 27 项 CTest，含工具链 1 项、战斗 11 项、内容 11 项、冒险 4 项。图形界面另行实测，不计入这 27 项。
 
 想看一场战斗如何改变下一轮预告，可对照 `adventure.engineer` 和 `adventure.researcher`。首轮只打「掩护射击」，车剩 8 耐久，第二轮敌人攻击玩家 9 点。改用「腐蚀弹」，车剩 2 耐久，下一击追打列车 4 点。`battle.scenario` 使用固定牌序和固定意图，单独验证中毒致死时取消攻击。
 
-**运行空窗口**需要 [Cocos2d-x 4.0 官方完整发行包](https://digitalocean.cocos2d-x.org/Cocos2D-X/cocos2d-x-4.0.zip)（[官网入口](https://www.cocos.com/cocos2dx-download)）。GitHub 自动源码包缺少配套预编译库。脚本不会下载或安装任何东西。
+**运行游戏**需要 [Cocos2d-x 4.0 官方完整发行包](https://digitalocean.cocos2d-x.org/Cocos2D-X/cocos2d-x-4.0.zip)（[官网入口](https://www.cocos.com/cocos2dx-download)）。GitHub 自动源码包缺少配套预编译库。脚本不会下载或安装任何东西。
 
 1. 已有 `third_party/cocos2d-x` 时直接执行下方构建命令。脚本检查版本和关键文件后复用，发现残缺会停止，不会覆盖。
 2. 没有引擎时手动取得完整 ZIP。以下示例假设文件在下载目录，按实际位置调整。准备脚本校验团队已验证包的 SHA256，在 `.cache` 下解压检查后放到 `third_party/cocos2d-x`。
@@ -53,7 +55,7 @@ SHA256 为 `08cb55b7f3f545c4515f608b4576e99e8457d27e6d0b5b50ccbc01acc6f61b37`。
 
 ### 已知事项
 
-- Cocos2d-x 4.0 的空场景只清屏时曾在关闭窗口时偶发崩溃。当前用纯色背景层实际绘制，保留这个绘制步骤，修改后重复验证关闭。
+- Cocos2d-x 4.0 的空场景只清屏时曾在关闭窗口时偶发崩溃。当前场景实际绘制多层背景，修改后需验证关闭。
 - 引擎有旧版 CMake 兼容性提示及 C4834、C4819、C4172 警告。部分官方预编译库引用 LIBCMT，另一些引用 MSVCRT，链接仍报告 LNK4098。保留警告，后续增加资源和模块时继续检查运行库兼容性。
 
 ## 从单场战斗到课程演示

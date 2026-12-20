@@ -50,8 +50,34 @@ if(BUILD_GAME)
     include(CocosBuildSet)
     add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
 
-    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp)
+    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp src/app/battle_scene.cpp)
     target_compile_features(CoopDeckbuilder PRIVATE cxx_std_17)
-    target_link_libraries(CoopDeckbuilder PRIVATE cocos2d)
+    target_link_libraries(CoopDeckbuilder PRIVATE shared_ui game_content game_adventure)
     cocos_copy_target_dll(CoopDeckbuilder)
+
+    add_library(shared_ui STATIC src/app/ui/train_stage.cpp src/app/ui/components.cpp src/app/ui/components.h)
+    target_compile_features(shared_ui PUBLIC cxx_std_17)
+    target_include_directories(shared_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(shared_ui PUBLIC cocos2d)
+    target_compile_options(shared_ui PRIVATE /utf-8)
+    target_compile_options(CoopDeckbuilder PRIVATE /utf-8)
+    # Both executables share the configuration's output directory.
+    add_custom_target(train_assets
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/train"
+            "$<TARGET_FILE_DIR:CoopDeckbuilder>/Resources/train"
+        VERBATIM)
+    add_dependencies(CoopDeckbuilder train_assets)
+    if(BUILD_TESTING)
+        add_executable(UiSample WIN32 tests/ui_sample.cpp)
+        target_link_libraries(UiSample PRIVATE shared_ui)
+        target_compile_options(UiSample PRIVATE /utf-8)
+        cocos_copy_target_dll(UiSample)
+
+        add_executable(TrainSample WIN32 tests/train_sample.cpp)
+        target_link_libraries(TrainSample PRIVATE shared_ui)
+        target_compile_options(TrainSample PRIVATE /utf-8)
+        cocos_copy_target_dll(TrainSample)
+        add_dependencies(TrainSample train_assets)
+    endif()
 endif()

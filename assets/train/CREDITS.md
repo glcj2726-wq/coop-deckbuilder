@@ -1,0 +1,18 @@
+# 末日列车 · B 版素材来源
+
+## 项目自制
+
+world、fx、ui、cards 共 16 幅原图采用 Codex 内置 image_gen 生成，参考本项目此前创作的 B-painted.png。原图不含游戏文字。运行版按显示尺寸缩小并保留透明通道。
+
+## 图标
+
+以下四幅 PNG 的作者为 Lorc，来源为 [Game-icons.net](https://game-icons.net/)，许可为 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)。白色透明版本原文件保留。运行样例对能量图标作显示缩放和暖色着色。分发时请保留作者、作品和许可链接。
+
+| 文件 | 原作 | 用途建议 |
+| --- | --- | --- |
+| icons/bolt-shield.png | [Bolt shield](https://game-icons.net/1x1/lorc/bolt-shield.html) | 护盾 |
+| icons/heartburn.png | [Heart burn](https://game-icons.net/1x1/lorc/heartburn.html) | 生命 |
+| icons/lightning-trio.png | [Lightning trio](https://game-icons.net/1x1/lorc/lightning-trio.html) | 能量 |
+| icons/poison-bottle.png | [Poison bottle](https://game-icons.net/1x1/lorc/poison-bottle.html) | 中毒 |
+
+本包未收录 Kenney 素材或其他字体。
