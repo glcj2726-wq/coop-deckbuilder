@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <set>
 #include <utility>
 
 namespace battle {
@@ -39,6 +40,12 @@ bool validSetup(const Setup& s) {
     if (!s.battleId || !unitOk(player.unit, Kind::Player) || !unitOk(s.train, Kind::Train) ||
         !unitOk(s.enemy, Kind::Enemy) || player.deck.empty()) {
         return false;
+    }
+    if (s.maxTrainDurability && *s.maxTrainDurability < s.train.health) return false;
+    if (player.roleId == 0) return false;
+    std::set<Id> equipped;
+    for (Id id : player.relicIds) {
+        if (!id || !equipped.insert(id).second) return false;
     }
     const bool fixed = !s.intents.empty();
     if (fixed == static_cast<bool>(s.makeEnemyBehavior)) return false;
@@ -84,7 +91,14 @@ Reply Battle::start(const Setup& setup) {
     next.id_ = setup.battleId;
     auto& player = next.players_.try_emplace(config.unit.actor.id).first->second;
     player.unit = config.unit;
+    player.roleId = config.roleId;
+    player.relicIds = config.relicIds;
+    if (config.makePlayerAbility) {
+        player.ability = config.makePlayerAbility();
+        if (!player.ability) return reject(Error::InvalidSetup);
+    }
     next.train_ = setup.train;
+    next.maxTrainDurability_ = setup.maxTrainDurability.value_or(setup.train.health);
     next.enemy_ = setup.enemy;
     next.definitions_ = setup.definitions;
     next.intents_ = setup.intents;
@@ -108,7 +122,8 @@ std::optional<View> Battle::view(Action viewer) const {
 
     View snapshot{id_, version_, round_, phase_, player.unit, train_, enemy_,
                   player.energy, player.ended, {}, player.draw.size(),
-                  player.discard.size(), announced_};
+                  player.discard.size(), announced_, player.roleId, player.relicIds,
+                  player.parts, player.pendingTrainShield, maxTrainDurability_};
     for (Card card : player.hand) {
         const auto& def = definitions_.at(card.definition);
         CardView item{card, def.cost, {}, def.effects};

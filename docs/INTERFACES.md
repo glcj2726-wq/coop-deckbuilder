@@ -10,6 +10,39 @@
 
 可参考[测试中的 `example` 和 `playerId`](../tests/battle_tests.cpp)。
 
+## 第一阶段 · 玩家能力配置与快照
+
+本阶段只创建并持有能力对象，不调用 `onEvent`、不执行计划。未接入能力的旧配置仍可使用，当前仍只接受一名玩家。[Issue #7 的接入约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7887450888) 中的触发和结算留到后续阶段。
+
+- `PlayerSetup.roleId` 可省略，传入时须非零。它与玩家 ID 独立。内容层负责把角色映射为稳定编号，勿直接转换从 0 开始的 `content::Role`。`relicIds` 按装备顺序传入，不能有 0 或重复 ID。核心不查询内容目录。
+- `makePlayerAbility` 可省略，角色与装备信息仍可展示。提供工厂时，每次开局为该玩家创建独立对象，工厂应按值捕获与配置一致的角色和装备。返回空指针、编号不合法或耐久上限不合法均返回 `InvalidSetup`，可修正后重新开局。
+- `Setup.maxTrainDurability` 须大于等于当前正耐久 `train.health`。省略时使用开局耐久，之后受伤不会降低上限。冒险传入受损列车时应显式提供真实上限。
+- `View` 按值提供查看者的 `roleId`、`relicIds`、`parts`、`pendingTrainShield` 和共享的 `maxTrainDurability`。零件和待发护盾按玩家保存，每场从 0 开始。快照不暴露能力对象。
+
+以下示例假定 `setup` 已填好基础战斗配置，编号仅作示意。
+
+```cpp
+struct NoOpAbility final : battle::PlayerAbility {
+    battle::AbilityPlan onEvent(const battle::AbilityContext& ctx,
+                                const battle::Event&) const override {
+        return {ctx.parts, {}};
+    }
+};
+
+auto& pilot = setup.players.at(0);
+pilot.roleId = 41;
+pilot.relicIds = {3, 1};
+pilot.makePlayerAbility = [] { return std::make_unique<NoOpAbility>(); };
+setup.train.health = 8;
+setup.maxTrainDurability = 12;
+battle::Battle fight;
+auto reply = fight.start(setup);
+```
+
+**供内容层适配的契约**　`PlayerAbility::onEvent` 应无状态、确定性、无副作用。未来调用时，`AbilityContext` 提供事件当时的 `owner`、`train`、`enemy` 单位副本及持有者的能量、零件、待发护盾和列车上限。`playedEffects` 对应 `Played` 的本次实际牌效，保留顺序，其他时点为空。请据此判断护车和施毒，不按牌种回查全局牌库。
+
+`AbilityPlan` 返回更新后的 `nextParts` 和有序 `requests`。每个 `AbilityRequest` 包含 `change`（`TrainShield`、`Poison`、`Repair` 或 `ShieldAfterReset`）、目标 `target`、数值 `amount` 和可选来源 `relicId`，角色能力不填来源遗物。内容层负责适配 `Loadout`，核心不依赖 `game_content`。
+
 ## 已实现 · 手牌预览与出牌事件
 
 `Battle::view` 和成功操作的 `Reply.state` 都按结算顺序提供 `CardView.effects`。每项 `Effect` 包含类型 `type`、目标语义 `recipient` 和当前数值 `amount`。快照按值返回，修改本地副本不会改变战斗。预览给出护盾抵扣前的伤害，终局还会截断后续效果。实际变化看事件和新快照。

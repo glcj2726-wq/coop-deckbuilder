@@ -258,6 +258,9 @@ void instances() {
 }
 
 void sameState(const View& a, const View& b) {
+    CHECK(a.roleId == b.roleId && a.relicIds == b.relicIds);
+    CHECK(a.parts == b.parts && a.pendingTrainShield == b.pendingTrainShield);
+    CHECK(a.maxTrainDurability == b.maxTrainDurability);
     CHECK(a.battleId == b.battleId && a.round == b.round && a.version == b.version);
     CHECK(a.phase == b.phase && a.energy == b.energy && a.ended == b.ended);
     CHECK(a.drawCount == b.drawCount && a.discardCount == b.discardCount);
@@ -275,7 +278,68 @@ void sameState(const View& a, const View& b) {
     }
 }
 
+struct InactiveAbility final : PlayerAbility {
+    int& live;
+    explicit InactiveAbility(int& count) : live(count) { ++live; }
+    ~InactiveAbility() override { --live; }
+    AbilityPlan onEvent(const AbilityContext&, const Event&) const override {
+        throw std::runtime_error("Unexpected ability dispatch");
+    }
+};
+
+void abilityState() {
+    int live = 0;
+    Battle b;
+    auto s = example();
+    s.train.health = 8;
+    auto& pilot = s.players.front();
+    for (int limit : {-1, 0, 7}) {
+        s.maxTrainDurability = limit;
+        denied(b.start(s), Error::InvalidSetup);
+    }
+    s.maxTrainDurability = 12;
+    pilot.roleId = 0;
+    denied(b.start(s), Error::InvalidSetup);
+    pilot.roleId = 41;
+    pilot.relicIds = {3, 0};
+    denied(b.start(s), Error::InvalidSetup);
+    pilot.relicIds = {3, 1, 3};
+    denied(b.start(s), Error::InvalidSetup);
+    pilot.relicIds = {3, 1, 2};
+    pilot.makePlayerAbility = [] { return std::unique_ptr<PlayerAbility>{}; };
+    denied(b.start(s), Error::InvalidSetup);
+    CHECK(!b.view(me));
+
+    pilot.makePlayerAbility = [&] { return std::make_unique<InactiveAbility>(live); };
+    const auto opening = b.start(s);
+    const auto first = ok(opening);
+    CHECK(first.version == 1 && opening.events.front().sequence == 1 && live == 1);
+    CHECK(first.roleId == 41 && first.relicIds == pilot.relicIds);
+    CHECK(first.train.health == 8 && first.maxTrainDurability == 12);
+    CHECK(first.parts == 0 && first.pendingTrainShield == 0);
+    {
+        Battle other;
+        sameState(first, ok(other.start(s)));
+        CHECK(live == 2);
+        ok(other.play(me, first.hand[2].card.instance));
+        const auto next = ok(other.endTurn(me));
+        CHECK(next.train.health == 4 && next.maxTrainDurability == 12);
+        CHECK(next.parts == 0 && next.pendingTrainShield == 0);
+        sameState(first, b.view(me).value());
+    }
+    CHECK(live == 1);
+    pilot.roleId.reset();
+    pilot.relicIds.clear();
+    s.maxTrainDurability = 8;
+    auto copy = b.view(me).value();
+    copy.roleId = 99;
+    copy.relicIds.clear();
+    copy.parts = copy.pendingTrainShield = copy.maxTrainDurability = 99;
+    sameState(first, b.view(me).value());
+}
+
 void roster() {
+    abilityState();
     Battle b;
     auto s = example();
     s.players.clear();
@@ -295,6 +359,9 @@ void roster() {
     CHECK(!b.view(me));
     const auto start = b.start(example());
     CHECK(ok(start).version == 1 && start.events.front().sequence == 1);
+    CHECK(!start.state->roleId && start.state->relicIds.empty());
+    CHECK(start.state->parts == 0 && start.state->pendingTrainShield == 0);
+    CHECK(start.state->maxTrainDurability == start.state->train.health);
 }
 
 void playerId() {
@@ -383,12 +450,23 @@ void sameStep(const Reply& left, const Reply& right) {
     }
 }
 
-void intentRollback() {
+void intentRollback(bool withAbility) {
+    int live = 0;
     auto fixed = example();
     fixed.players.front().deck = {Shot, Guard, Fortify, Gas};
     fixed.players.front().preset.reset();  // Shuffle on start and every subsequent round.
     fixed.intents = {{train, 1}};
+    if (withAbility) {
+        fixed.maxTrainDurability = 18;
+        fixed.players.front().roleId = 42;
+        fixed.players.front().relicIds = {2, 1};
+    }
     auto dynamic = fixed;
+    if (withAbility) {
+        dynamic.players.front().makePlayerAbility = [&] {
+            return std::make_unique<InactiveAbility>(live);
+        };
+    }
     dynamic.intents.clear();
     IntentProbe probe{{train, 1}};
     dynamic.makeEnemyBehavior = [&] { return std::make_unique<StubBehavior>(probe); };
@@ -398,7 +476,7 @@ void intentRollback() {
     for (const auto& intent : invalid) {
         probe.answer = intent;
         denied(b.start(dynamic), Error::InvalidIntent);
-        CHECK(!b.view(me));
+        CHECK(!b.view(me) && live == 0);
     }
     probe.answer = fixed.intents.front();
     const auto start = b.start(dynamic);
@@ -423,11 +501,13 @@ void intentRollback() {
         const auto retry = b.endTurn(me);
         sameStep(retry, control.endTurn(me));
         CHECK(count(retry, EventType::Shuffled) == 1);
+        CHECK(live == (withAbility ? 1 : 0));
     }
 }
 
 void rejection() {
-    intentRollback();
+    intentRollback(false);
+    intentRollback(true);
     Battle b;
     Battle control;
     auto s = example();
