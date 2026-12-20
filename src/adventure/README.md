@@ -21,7 +21,7 @@ setup.makeEnemyBehavior = [] {
 
 ## 复验
 
-在仓库根目录运行 `.\scripts\build.ps1 -TestsOnly`。[冒险模块测试](../../tests/adventure_tests.cpp)使用非默认单位 ID。角色联调从 `game_content` 取初始牌组，仅在测试中指定首牌。
+在仓库根目录运行 `.\scripts\build.ps1 -TestsOnly`。[冒险模块测试](../../tests/adventure_tests.cpp)使用非默认单位 ID。角色联调从 `game_content` 取初始牌组，测试把完整牌组复制为预设牌序，再把指定的牌换到首位。正常开局沿用洗牌规则。
 
 | CTest 用例 | 操作 | 预期结果 |
 | --- | --- | --- |
