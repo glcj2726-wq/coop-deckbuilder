@@ -10,7 +10,16 @@ target_compile_features(battle_core PUBLIC cxx_std_17)
 
 add_subdirectory(src/content)
 
+add_library(game_adventure STATIC src/adventure/raider_behavior.cpp src/adventure/raider_behavior.h)
+target_link_libraries(game_adventure PUBLIC battle_core)
+
 if(BUILD_TESTING)
+    add_executable(adventure_tests tests/adventure_tests.cpp)
+    target_link_libraries(adventure_tests PRIVATE game_adventure game_content)
+    foreach(case IN ITEMS threshold engineer researcher poison_cancel)
+        add_test(NAME adventure.${case} COMMAND adventure_tests ${case})
+    endforeach()
+
     add_executable(content_tests tests/content_tests.cpp)
     target_link_libraries(content_tests PRIVATE game_content)
     foreach(case IN ITEMS engineer researcher invalid_id)
