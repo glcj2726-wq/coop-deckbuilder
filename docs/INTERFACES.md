@@ -12,7 +12,7 @@
 | 运行单人战斗 | [`createBattleScene(seed)`](../src/app/battle_scene.h) 与[场景实现](../src/app/battle_scene.cpp) | 场景组装工程师和动态掠夺者，直接调用本地 `Battle`。成功时读取 `Reply.state`、`events` 和 `result`，拒绝时保留原战况。 |
 | 复用界面组件 | 链接 `shared_ui`，使用 [`railui`](../src/app/ui/components.h) | [组件样例](../src/app/ui/README.md)演示布局、点击回调和换图。页面传入显示数据，组件不结算战斗。 |
 | 查展示数据与奖励候选 | [`roleLabel / relicLabel / cardLabel / rewardPool`](../src/content/abilities.h) | 牌名按定义 ID 查，费用和目标读 `CardView`，实际操作传实例 ID。奖励候选不含掉落权重。 |
-| 适配角色与遗物 | `PlayerSetup.makePlayerAbility`、`PlayerAbility`、[`content::Loadout`](../src/content/ABILITIES.md) | 前两者是核心接口，后者是内容规则对象。尚无自动适配和效果执行。 |
+| 适配角色与遗物 | `PlayerSetup.makePlayerAbility`、`PlayerAbility`、[`content::Loadout`](../src/content/ABILITIES.md) | 前两者是核心接口，后者是内容规则对象。核心可执行请求，内容层适配尚未接入。 |
 
 ## 已实现 · 单场战斗的玩家配置
 
@@ -32,9 +32,9 @@
 - `View.players` 按配置顺序列出公开数据。手牌和牌堆详情仅存在于本人的私有字段。全场实例 ID 唯一。队友的洗牌、抽牌及弃牌事件不下发，其他带牌事件保留公开牌种，队友视角的实例 ID 为 0，不可出牌。过滤后序号可跳号。双人毒伤由系统结算。
 - 调用方负责将连接绑定到玩家 ID。版本参数用于匹配已产生的结果，请求查重与提交前的版本校验仍归房主会话层。
 
-## 第一阶段 · 玩家能力配置与快照
+## 已实现 · 玩家能力配置、快照与请求执行
 
-本阶段只创建并持有能力对象，不调用 `onEvent`、不执行计划。未接入能力的旧配置仍可使用。[Issue #7 的接入约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7887450888) 中的触发和结算留到后续阶段。
+核心只执行配置的 `PlayerAbility` 返回的计划。没有配置能力工厂时沿用原流程，单独传角色或遗物 ID 不会产生效果。
 
 - `PlayerSetup.roleId` 可省略，传入时须非零。它与玩家 ID 独立。内容层负责把角色映射为稳定编号，勿直接转换从 0 开始的 `content::Role`。`relicIds` 按装备顺序传入，不能有 0 或重复 ID。核心不查询内容目录。
 - `makePlayerAbility` 可省略，角色与装备信息仍可展示。提供工厂时，每次开局为该玩家创建独立对象，工厂应按值捕获与配置一致的角色和装备。返回空指针、编号不合法或耐久上限不合法均返回 `InvalidSetup`，可修正后重新开局。
@@ -61,9 +61,15 @@ battle::Battle fight;
 auto reply = fight.start(setup);
 ```
 
-**供内容层适配的契约**　`PlayerAbility::onEvent` 应无状态、确定性、无副作用。未来调用时，`AbilityContext` 提供事件当时的 `owner`、`train`、`enemy` 单位副本及持有者的能量、零件、待发护盾和列车上限。`playedEffects` 对应 `Played` 的本次实际牌效，保留顺序，其他时点为空。适配器应把这组效果传给 `content::Context::playedEffects`。[Loadout::onEvent](../src/content/abilities.cpp) 已按这组效果判断护车和施毒，同一张牌的同类效果只计一次，见[能力测试](../tests/ability_tests.cpp)。
+**供内容层适配的契约**　`PlayerAbility::onEvent` 应无状态、确定性、无副作用。调用时，`AbilityContext` 提供事件当时的 `owner`、`train`、`enemy` 单位副本及持有者的能量、零件、待发护盾和列车上限。`playedEffects` 对应 `Played` 的本次实际牌效，保留顺序，其他时点为空。适配器应把这组效果传给 `content::Context::playedEffects`。[Loadout::onEvent](../src/content/abilities.cpp) 已按这组效果判断护车和施毒，同一张牌的同类效果只计一次，见[能力测试](../tests/ability_tests.cpp)。
 
 `AbilityPlan` 返回更新后的 `nextParts` 和有序 `requests`。每个 `AbilityRequest` 包含 `change`（`TrainShield`、`Poison`、`Repair` 或 `ShieldAfterReset`）、目标 `target`、数值 `amount` 和可选来源 `relicId`，角色能力不填来源遗物。内容层负责适配 `Loadout`，核心不依赖 `game_content`。
+
+- 每个触发点按玩家配置顺序各调用一次，后者可见前者已经执行的变化。所有持有人都收到 `Played`，队友牌实例 ID 为 0。只响应本人出牌的条件由适配器判断。衍生变化不触发新一轮调用。
+- `nextParts` 非负，具体上限和消耗规则由内容层决定。请求先角色、后遗物，遗物必须已装备且顺序不能倒退。同一来源可连续返回多项请求。数值为正，`Poison` 只能指向本场敌人，其他三项只接受本场列车。维修不超过真实上限。
+- `ShieldAfterReset` 只在 `RoundEnded` 接受。按持有人记录，下一轮清盾后、恢复能量和抽牌前逐项发放并清空。双人模式下，两名玩家可以装备同一种遗物。各自满足条件时分别执行，效果可叠加。双方的应急电池都触发时，下一轮清盾后共为列车增加 6 点护盾。同一玩家仍不能重复装备同一种遗物。
+- 公共数值事件以持有人为来源。`Event.relicId`、`Parts` 和 `PendingTrainShield` 事件详情仅持有人可见。待发护盾在同一次结束操作内完成记录与发放，可通过事件检查中间值。
+- 工厂异常返回 `InvalidSetup`。请求非法或回调抛出异常返回 `InvalidAbilityPlan`。整次操作失败不留下部分结算，之前版本的个人结果仍可读取。回调对外部对象的修改无法回滚。见[核心测试替身](../tests/battle_tests.cpp)中的 `abilityTiming`、`abilityTeam`、`abilityStop`、`abilityRollback`。
 
 ## 已实现 · 手牌预览与出牌事件
 
@@ -103,7 +109,7 @@ auto reply = fight.start(setup);
 
 ## 后续交接约定
 
-以下描述跨模块的目标行为。当前 `Battle` 尚未执行能力请求或管理跨战进度。
+以下描述跨模块的目标行为。当前 `Battle` 不管理跨战进度。
 
 ### 谁保存什么
 
@@ -154,4 +160,4 @@ auto reply = fight.start(setup);
 
 ## 尚待确认
 
-双人掠夺者同血时的目标顺序、多名持有者的电池能否叠加、列车与最后一名敌人同时归零的判定、跨战永久变化的范围及站点补给数值。
+双人掠夺者同血时的目标顺序、列车与最后一名敌人同时归零的判定、跨战永久变化的范围及站点补给数值。

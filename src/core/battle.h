@@ -79,7 +79,7 @@ struct AbilityPlan {
 class PlayerAbility {
 public:
     virtual ~PlayerAbility() = default;
-    // Pure and deterministic. This stage only stores the ability, never calls it.
+    // Pure and deterministic. Called once per Started, Played and RoundEnded.
     virtual AbilityPlan onEvent(const AbilityContext& context, const Event& event) const = 0;
 };
 
@@ -148,7 +148,8 @@ struct View {
 enum class EventType {
     Started, PhaseChanged, Energy, Shuffled, Drew, Discarded, Announced,
     Shield, Health, Poison, Played, Ended, AttackCancelled, RoundEnded, Finished,
-    PlayAccepted  // First event of every valid play, including the winning play.
+    PlayAccepted,  // First event of every valid play, including the winning play.
+    Parts, PendingTrainShield  // Private to the owner.
 };
 struct Event {
     std::uint64_t sequence;
@@ -157,12 +158,13 @@ struct Event {
     // Numeric changes, phase transitions, or the announced damage.
     int before, after;
     std::optional<Card> card;
+    std::optional<Id> relicId{};  // Only sent to the holder.
 };
 
 enum class Error {
     None, AlreadyStarted, InvalidSetup, InvalidPreset, NotStarted, WrongBattle,
     WrongPlayer, Finished, WrongPhase, NotInHand, InsufficientEnergy, InvalidTarget,
-    InvalidIntent
+    InvalidIntent, InvalidAbilityPlan
 };
 struct Reply {
     Error error = Error::None;
@@ -194,6 +196,7 @@ private:
         std::vector<Id> relicIds;
         std::shared_ptr<const PlayerAbility> ability;
         int parts = 0, pendingTrainShield = 0;
+        std::vector<AbilityRequest> deferred;
     };
     Id id_ = 0;
     std::uint64_t version_ = 0, round_ = 0, sequence_ = 0;
@@ -215,10 +218,14 @@ private:
               int before = 0, int after = 0, std::optional<Card> card = std::nullopt);
     void changePhase(Phase phase);
     void change(int& value, int next, EventType type, Actor source, Actor target,
-                std::optional<Card> card = std::nullopt);
+                std::optional<Card> card = std::nullopt, std::optional<Id> relic = std::nullopt);
     void shuffle(PlayerState& player);
     Reply beginRound(const PlayerState& viewer);
     void drawHand(PlayerState& player);
+    bool hasAbilities() const;
+    bool dispatch(Event trigger, const std::vector<Effect>& effects = {});
+    bool execute(PlayerState& owner, const AbilityRequest& request, EventType timing);
+    Reply resolvePlay(Action actor, Id instance, std::optional<Actor> target);
     Reply resolveTurn(PlayerState& player);
     void apply(PlayerState& player, const Effect& effect, Card card);
     void damage(Unit& target, int amount, Actor source, std::optional<Card> card = std::nullopt);

@@ -96,7 +96,6 @@ Reply Battle::start(const Setup& setup) {
     next.enemy_ = setup.enemy;
     next.definitions_ = setup.definitions;
     next.intents_ = setup.intents;
-    next.emit(EventType::Started);
     Id offset = 0;
     for (const auto& config : setup.players) {
         const auto id = config.unit.actor.id;
@@ -105,7 +104,11 @@ Reply Battle::start(const Setup& setup) {
         player.roleId = config.roleId;
         player.relicIds = config.relicIds;
         if (config.makePlayerAbility) {
-            player.ability = config.makePlayerAbility();
+            try {
+                player.ability = config.makePlayerAbility();
+            } catch (...) {
+                return reject(Error::InvalidSetup);
+            }
             if (!player.ability) return reject(Error::InvalidSetup);
         }
         player.rng.seed(setup.seed + static_cast<Id>(next.order_.size()));
@@ -115,7 +118,11 @@ Reply Battle::start(const Setup& setup) {
         for (std::size_t i = order.size(); i > 0; --i)
             player.draw.push_back({order[i - 1], offset + static_cast<Id>(i)});
         offset += static_cast<Id>(order.size());
-        if (!config.preset) next.shuffle(player);
+    }
+    next.emit(EventType::Started);
+    if (!next.dispatch(next.events_.back())) return reject(Error::InvalidAbilityPlan);
+    for (const auto& config : setup.players) {
+        if (!config.preset) next.shuffle(next.players_.at(config.unit.actor.id));
     }
     auto reply = next.beginRound(next.players_.at(next.order_.front()));
     if (reply.error == Error::None) *this = std::move(next);
@@ -182,6 +189,10 @@ std::optional<Reply> Battle::replyFor(Action viewer, std::uint64_t version) cons
         } else if (event.card && !(event.source == owner)) {
             event.card->instance = 0;  // Public play and effect, never a usable instance.
         }
+        if (!(event.source == owner)) {
+            if (event.type == EventType::Parts || event.type == EventType::PendingTrainShield) continue;
+            event.relicId.reset();
+        }
         reply.events.push_back(event);
     }
     if (phase_ == Phase::Finished) {
@@ -204,8 +215,10 @@ void Battle::changePhase(Phase next) {
 }
 
 void Battle::change(int& value, int next, EventType type, Actor source, Actor target,
-                    std::optional<Card> card) {
-    if (value != next) emit(type, source, target, value, next, card);
+                    std::optional<Card> card, std::optional<Id> relic) {
+    if (value == next) return;
+    emit(type, source, target, value, next, card);
+    events_.back().relicId = relic;
     value = next;
 }
 
@@ -238,6 +251,15 @@ Reply Battle::beginRound(const PlayerState& viewer) {
             change(unit.shield, 0, EventType::Shield, {}, unit.actor);
         }
         change(train_.shield, 0, EventType::Shield, {}, train_.actor);
+        for (Id id : order_) {
+            auto& p = players_.at(id);
+            change(p.pendingTrainShield, 0, EventType::PendingTrainShield, p.unit.actor, train_.actor);
+            for (const auto& grant : p.deferred) {
+                change(train_.shield, increase(train_.shield, grant.amount), EventType::Shield,
+                       p.unit.actor, train_.actor, std::nullopt, grant.relicId);
+            }
+            p.deferred.clear();
+        }
     }
     IntentContext context{round_, players_.at(order_.front()).unit, train_, enemy_};
     for (Id id : order_) {
@@ -280,6 +302,81 @@ void Battle::apply(PlayerState& player, const Effect& effect, Card card) {
     }
 }
 
+bool Battle::hasAbilities() const {
+    return std::any_of(players_.begin(), players_.end(),
+                       [](const auto& entry) { return entry.second.ability != nullptr; });
+}
+
+// Copy the triggering event: applying a plan can reallocate events_.
+bool Battle::dispatch(Event trigger, const std::vector<Effect>& effects) {
+    for (Id id : order_) {
+        auto& p = players_.at(id);
+        if (!p.ability) continue;
+        const auto owner = p.unit.actor;
+        const AbilityContext context{p.unit, train_, enemy_, p.energy, maxTrainDurability_,
+                                     p.parts, p.pendingTrainShield, effects};
+        auto visible = trigger;
+        if (visible.card && !(visible.source == owner)) visible.card->instance = 0;
+        AbilityPlan plan{};
+        try {
+            plan = p.ability->onEvent(context, visible);
+        } catch (...) {
+            return false;
+        }
+        if (plan.nextParts < 0) return false;
+        change(p.parts, plan.nextParts, EventType::Parts, owner, owner);
+
+        // The adapter supplies role requests first, then equipment in slot order.
+        bool equipment = false;
+        auto slot = p.relicIds.begin();
+        for (const auto& request : plan.requests) {
+            if (request.relicId) {
+                equipment = true;
+                slot = std::find(slot, p.relicIds.end(), *request.relicId);
+                if (slot == p.relicIds.end()) return false;
+            } else if (equipment) {
+                return false;
+            }
+            if (!execute(p, request, trigger.type)) return false;
+            if (finishIfNeeded()) return true;
+        }
+    }
+    return true;
+}
+
+bool Battle::execute(PlayerState& owner, const AbilityRequest& request, EventType timing) {
+    const auto source = owner.unit.actor;
+    const auto target = request.target;
+    const int amount = request.amount;
+    if (amount <= 0) return false;
+    const bool poison = request.change == AbilityChange::Poison;
+    if (!(target == (poison ? enemy_.actor : train_.actor))) return false;
+    const auto applyChange = [&](int& value, EventType type, int limit) {
+        change(value, std::min(increase(value, amount), limit), type, source, target,
+               std::nullopt, request.relicId);
+    };
+    switch (request.change) {
+    case AbilityChange::TrainShield:
+        applyChange(train_.shield, EventType::Shield, std::numeric_limits<int>::max());
+        break;
+    case AbilityChange::Poison:
+        applyChange(enemy_.poison, EventType::Poison, std::numeric_limits<int>::max());
+        break;
+    case AbilityChange::Repair:
+        applyChange(train_.health, EventType::Health, maxTrainDurability_);
+        break;
+    case AbilityChange::ShieldAfterReset:
+        if (timing != EventType::RoundEnded ||
+            amount > std::numeric_limits<int>::max() - owner.pendingTrainShield) return false;
+        owner.deferred.push_back(request);
+        applyChange(owner.pendingTrainShield, EventType::PendingTrainShield, std::numeric_limits<int>::max());
+        break;
+    default:
+        return false;
+    }
+    return true;
+}
+
 bool Battle::playerLost() const {
     return std::any_of(players_.begin(), players_.end(),
                        [](const auto& entry) { return entry.second.unit.health == 0; });
@@ -296,6 +393,14 @@ bool Battle::finishIfNeeded() {
 Reply Battle::play(Action actor, Id instance, std::optional<Actor> target) {
     const Error error = check(actor);
     if (error != Error::None) return reject(error);
+    if (!hasAbilities()) return resolvePlay(actor, instance, target);
+    Battle next = *this;
+    auto reply = next.resolvePlay(actor, instance, target);
+    if (reply.error == Error::None) *this = std::move(next);
+    return reply;
+}
+
+Reply Battle::resolvePlay(Action actor, Id instance, std::optional<Actor> target) {
     auto& player = players_.at(actor.playerId);
     auto& hand = player.hand;
     const auto it = std::find_if(hand.begin(), hand.end(), [instance](Card c) {
@@ -324,15 +429,16 @@ Reply Battle::play(Action actor, Id instance, std::optional<Actor> target) {
     }
     const Actor automatic = def.effects.front().recipient == Recipient::Train ? train_.actor : source;
     emit(EventType::Played, source, target.value_or(automatic), 0, 0, card);
+    if (!dispatch(events_.back(), def.effects)) return reject(Error::InvalidAbilityPlan);
     return accepted(player);
 }
 
 Reply Battle::endTurn(Action actor) {
     const Error error = check(actor);
     if (error != Error::None) return reject(error);
-    if (!behavior_) return resolveTurn(players_.at(actor.playerId));
+    if (!behavior_ && !hasAbilities()) return resolveTurn(players_.at(actor.playerId));
 
-    // Only a dynamic choice can fail after damage, discards and shuffling.
+    // A plan or a dynamic choice can fail after earlier effects have run.
     Battle next = *this;
     auto reply = next.resolveTurn(next.players_.at(actor.playerId));
     if (reply.error == Error::None) *this = std::move(next);
@@ -375,6 +481,8 @@ Reply Battle::resolveTurn(PlayerState& player) {
 
     changePhase(Phase::RoundEnd);
     emit(EventType::RoundEnded);
+    if (!dispatch(events_.back())) return reject(Error::InvalidAbilityPlan);
+    if (phase_ == Phase::Finished) return accepted(player);
     return beginRound(player);
 }
 
