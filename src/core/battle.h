@@ -47,7 +47,8 @@ struct Intent {
 };
 struct IntentContext {
     std::uint64_t round;
-    Unit player, train, enemy;
+    Unit player, train, enemy;  // player aliases the first configured unit by value.
+    std::vector<Unit> players{};
 };
 
 class EnemyBehavior {
@@ -93,7 +94,7 @@ struct PlayerSetup {
 
 struct Setup {
     Id battleId = 0;
-    std::vector<PlayerSetup> players;  // Exactly one entry in this prototype.
+    std::vector<PlayerSetup> players;  // One or two distinct player IDs, in encounter order.
     Unit train, enemy;
     std::map<Id, Definition> definitions;
     std::vector<Intent> intents;
@@ -108,8 +109,9 @@ enum class Outcome { Victory, PlayerLost, TrainLost };
 struct Result {
     Id battleId;
     Outcome outcome;
-    int playerHealth;
+    int playerHealth;  // First configured player (legacy single-player field).
     int durability;
+    std::map<Id, int> healthByPlayer{};
 };
 
 struct CardView {
@@ -119,6 +121,13 @@ struct CardView {
     std::vector<Actor> choices;
     // Ordered preview by value, before mitigation or early battle termination.
     std::vector<Effect> effects;
+};
+struct PublicPlayer {
+    Unit unit;
+    std::optional<Id> roleId;
+    int energy;
+    bool ended;
+    std::size_t handCount;
 };
 struct View {
     Id battleId;
@@ -133,6 +142,7 @@ struct View {
     std::optional<Id> roleId{};
     std::vector<Id> relicIds{};
     int parts = 0, pendingTrainShield = 0, maxTrainDurability = 0;
+    std::vector<PublicPlayer> players{};
 };
 
 enum class EventType {
@@ -168,12 +178,15 @@ class Battle {
 public:
     Reply start(const Setup& setup);
     std::optional<View> view(Action viewer) const;
+    // Only the latest successful operation. Read both recipients before advancing.
+    std::optional<Reply> replyFor(Action viewer, std::uint64_t version) const;
     Reply play(Action actor, Id instance, std::optional<Actor> target = std::nullopt);
     Reply endTurn(Action actor);
 
 private:
     struct PlayerState {
         Unit unit{};
+        std::mt19937 rng;
         int energy = 0;
         bool ended = false;
         std::vector<Card> draw, hand, discard;
@@ -192,7 +205,7 @@ private:
     std::vector<Intent> intents_;
     std::shared_ptr<const EnemyBehavior> behavior_;  // The pending turn reuses this battle's strategy.
     std::optional<Intent> announced_;
-    std::mt19937 shuffleRng_;
+    std::vector<Id> order_;
     std::vector<Event> events_;
 
     Error check(Action actor) const;
@@ -204,11 +217,13 @@ private:
     void change(int& value, int next, EventType type, Actor source, Actor target,
                 std::optional<Card> card = std::nullopt);
     void shuffle(PlayerState& player);
-    Reply beginRound(PlayerState& player);
+    Reply beginRound(const PlayerState& viewer);
+    void drawHand(PlayerState& player);
     Reply resolveTurn(PlayerState& player);
     void apply(PlayerState& player, const Effect& effect, Card card);
     void damage(Unit& target, int amount, Actor source, std::optional<Card> card = std::nullopt);
-    bool finishIfNeeded(const PlayerState& player);
+    bool playerLost() const;
+    bool finishIfNeeded();
 };
 
 }  // namespace battle

@@ -7,8 +7,8 @@
 | 目的 | 现有入口 | 调用方需要注意 |
 | --- | --- | --- |
 | 新建角色与牌库 | [`catalog()`](../src/content/catalog.h) 的 `starter(role, playerId)` 和 `definitions` | `starter` 返回初始单位和牌组。玩家 ID、稳定角色 ID、牌种 ID、牌实例 ID 各有用途，不能互换。 |
-| 选敌人 | [`RaiderBehavior`](../src/adventure/raider_behavior.h) 或 `Setup.intents` | 动态策略与固定表二选一。当前 `IntentContext` 只含一名玩家。 |
-| 打一场 | [`Battle`](../src/core/battle.h) 的 `start / view / play / endTurn` | 单人结束即推进敌方阶段。终局操作的 `Reply.result` 仅含 `battleId / outcome / playerHealth / durability`。 |
+| 选敌人 | [`RaiderBehavior`](../src/adventure/raider_behavior.h) 或 `Setup.intents` | 动态策略与固定表二选一。`IntentContext.players` 按配置顺序提供所有玩家，旧字段 `player` 是首位玩家副本。 |
+| 打一场 | [`Battle`](../src/core/battle.h) 的 `start / view / play / endTurn` | 全部玩家结束后推进敌方阶段。用 `replyFor` 读取另一人的同版本结果。 |
 | 运行单人战斗 | [`createBattleScene(seed)`](../src/app/battle_scene.h) 与[场景实现](../src/app/battle_scene.cpp) | 场景组装工程师和动态掠夺者，直接调用本地 `Battle`。成功时读取 `Reply.state`、`events` 和 `result`，拒绝时保留原战况。 |
 | 复用界面组件 | 链接 `shared_ui`，使用 [`railui`](../src/app/ui/components.h) | [组件样例](../src/app/ui/README.md)演示布局、点击回调和换图。页面传入显示数据，组件不结算战斗。 |
 | 查展示数据与奖励候选 | [`roleLabel / relicLabel / cardLabel / rewardPool`](../src/content/abilities.h) | 牌名按定义 ID 查，费用和目标读 `CardView`，实际操作传实例 ID。奖励候选不含掉落权重。 |
@@ -18,15 +18,23 @@
 
 以 [battle.h](../src/core/battle.h) 为准。旧版 `Setup.player`、`Setup.deck`、`Setup.preset` 迁移到 `Setup.players` 列表中的同一个 `PlayerSetup`，对应字段为 `unit`、`deck` 和可选的 `preset`。列车仍由 `Setup.train` 提供，整场共享一份耐久和护盾。
 
-- `start` 仅接受一名玩家。空列表、多人、玩家单位类型错误、玩家 ID 为 0 或空牌组返回 `InvalidSetup`。预设牌序须与该玩家牌组的牌种和张数一致，否则返回 `InvalidPreset`。拒绝后可以修正配置重新开局。
+- `start` 接受一或两名玩家。空列表、超过两人、玩家 ID 重复、玩家单位类型错误、玩家 ID 为 0 或空牌组返回 `InvalidSetup`。预设牌序须与该玩家牌组的牌种和张数一致，否则返回 `InvalidPreset`。拒绝后可以修正配置重新开局。
 - 玩家身份取自 `unit.actor.id`，与列表下标无关。核心以该 ID 保存角色、能量、结束标记和各自的手牌、抽牌堆、弃牌堆。敌人若预告攻击玩家，目标也要使用这个 ID。
-- 开局后，`view`、`play`、`endTurn` 都通过 `Action{battleId, playerId}` 定位玩家。战斗编号正确但玩家 ID 不存在时，查询返回空，操作返回 `WrongPlayer`，不会创建玩家、改变状态或产生事件。`View.player` 仍表示查看者本人，`Result` 仍按单人结算。
+- 开局后，`view`、`play`、`endTurn` 都通过 `Action{battleId, playerId}` 定位玩家。战斗编号正确但玩家 ID 不存在时，查询返回空，操作返回 `WrongPlayer`，不会创建玩家、改变状态或产生事件。`View.player` 仍表示查看者本人。`Result.healthByPlayer` 按玩家 ID 给出全队剩余生命，兼容字段 `playerHealth` 固定表示配置首位玩家。
 
 可参考[测试中的 `example` 和 `playerId`](../tests/battle_tests.cpp)。
 
+### 本地双人联调
+
+执行 `.\scripts\build.ps1 -TestsOnly` 后运行 `.\build\tests\Release\battle_tests.exe coop`。见[固定牌组与固定意图示例 duo、coop](../tests/battle_tests.cpp)。双方按配置顺序各自洗牌和抽牌，之后只预告一次。先结束者保留手牌，最后一人结束时才统一弃牌和结算。正式双人选招留给冒险模块。
+
+- `start` 返回首位玩家的个人结果，`play` 和 `endTurn` 返回操作者的个人结果。成功后在下一次操作前用 `fight.replyFor({battleId, partnerId}, reply.state->version)` 取另一人的独立副本。仅保存最近一次成功操作，战斗、玩家或版本不匹配返回空。拒绝不覆盖上次结果，也不应触发分发。
+- `View.players` 按配置顺序列出公开数据。手牌和牌堆详情仅存在于本人的私有字段。全场实例 ID 唯一。队友的洗牌、抽牌及弃牌事件不下发，其他带牌事件保留公开牌种，队友视角的实例 ID 为 0，不可出牌。过滤后序号可跳号。双人毒伤由系统结算。
+- 调用方负责将连接绑定到玩家 ID。版本参数用于匹配已产生的结果，请求查重与提交前的版本校验仍归房主会话层。
+
 ## 第一阶段 · 玩家能力配置与快照
 
-本阶段只创建并持有能力对象，不调用 `onEvent`、不执行计划。未接入能力的旧配置仍可使用，当前仍只接受一名玩家。[Issue #7 的接入约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7887450888) 中的触发和结算留到后续阶段。
+本阶段只创建并持有能力对象，不调用 `onEvent`、不执行计划。未接入能力的旧配置仍可使用。[Issue #7 的接入约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7887450888) 中的触发和结算留到后续阶段。
 
 - `PlayerSetup.roleId` 可省略，传入时须非零。它与玩家 ID 独立。内容层负责把角色映射为稳定编号，勿直接转换从 0 开始的 `content::Role`。`relicIds` 按装备顺序传入，不能有 0 或重复 ID。核心不查询内容目录。
 - `makePlayerAbility` 可省略，角色与装备信息仍可展示。提供工厂时，每次开局为该玩家创建独立对象，工厂应按值捕获与配置一致的角色和装备。返回空指针、编号不合法或耐久上限不合法均返回 `InvalidSetup`，可修正后重新开局。
@@ -95,7 +103,7 @@ auto reply = fight.start(setup);
 
 ## 后续交接约定
 
-以下描述跨模块的目标行为。当前 `Battle` 尚未执行能力请求、管理跨战进度或接受两名玩家。
+以下描述跨模块的目标行为。当前 `Battle` 尚未执行能力请求或管理跨战进度。
 
 ### 谁保存什么
 
@@ -126,7 +134,7 @@ auto reply = fight.start(setup);
 
 ### 双人战斗与联机
 
-以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。房间模拟可按 [#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16) 独立验收。真实双人开局示例、个人视图与事件过滤、应用层操作入口仍待提供。
+以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。房间模拟可按 [#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16) 独立验收。双人本地核心已实现，应用层联机入口仍待提供。
 
 - **选角编号**　按 [#15 选角约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7889286981)，房间用 0 表示未选，1 表示工程师，2 表示研究员。显式映射到 `content::Role`，不要直接强转。两人角色不同，组装时工程师在前、研究员在后，各自保留原玩家 ID。显示信息用 `roleLabel` 查询。
 - **房间与开战**　联机模块交给应用两组玩家 ID、角色 ID 和本机身份。房主应用生成新战斗编号并组装配置，开局失败留在房间。双方收到各自的首份视图后进入战斗。
