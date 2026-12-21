@@ -32,7 +32,7 @@ if(BUILD_TESTING)
     add_executable(battle_tests tests/battle_tests.cpp)
     target_link_libraries(battle_tests PRIVATE battle_core)
     foreach(case IN ITEMS scenario setup instances rejection piles shields lethal replay
-                          roster player_id invalid_player)
+                          roster player_id invalid_player coop coop_privacy coop_outcomes coop_rollback)
         add_test(NAME battle.${case} COMMAND battle_tests ${case})
     endforeach()
 endif()

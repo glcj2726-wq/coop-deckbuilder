@@ -34,7 +34,9 @@ Setup example() {
 View ok(const Reply& reply) {
     CHECK(reply.error == Error::None && reply.state && !reply.events.empty());
     for (std::size_t i = 1; i < reply.events.size(); ++i) {
-        CHECK(reply.events[i].sequence == reply.events[i - 1].sequence + 1);
+        CHECK(reply.events[i].sequence > reply.events[i - 1].sequence);
+        if (reply.state->players.size() == 1)
+            CHECK(reply.events[i].sequence == reply.events[i - 1].sequence + 1);
     }
     CHECK((reply.state->phase == Phase::Finished) == reply.result.has_value());
     return *reply.state;
@@ -270,6 +272,13 @@ void sameState(const View& a, const View& b) {
         return x.actor == y.actor && x.health == y.health && x.shield == y.shield && x.poison == y.poison;
     };
     CHECK(sameUnit(a.player, b.player) && sameUnit(a.enemy, b.enemy) && sameUnit(a.train, b.train));
+    CHECK(a.players.size() == b.players.size());
+    for (std::size_t i = 0; i < a.players.size(); ++i) {
+        const auto& x = a.players[i];
+        const auto& y = b.players[i];
+        CHECK(sameUnit(x.unit, y.unit) && x.roleId == y.roleId && x.energy == y.energy);
+        CHECK(x.ended == y.ended && x.handCount == y.handCount);
+    }
     CHECK(hand(a) == hand(b));
     for (std::size_t i = 0; i < a.hand.size(); ++i) {
         CHECK(a.hand[i].card.instance == b.hand[i].card.instance);
@@ -348,7 +357,9 @@ void roster() {
     s = example();
     const PlayerSetup second{{{Kind::Player, 55}, 10}, {Guard}, std::nullopt};
     s.players.push_back(second);
+    s.players.push_back({{{Kind::Player, 56}, 10}, {Guard}, std::nullopt});
     denied(b.start(s), Error::InvalidSetup);
+    s.players.pop_back();
     s.players.back() = s.players.front();
     denied(b.start(s), Error::InvalidSetup);
 
@@ -700,10 +711,186 @@ void replay() {
     }
 }
 
+constexpr Actor mate{Kind::Player, 3};
+constexpr Action other{me.battleId, mate.id};
+
+Setup duo() {
+    auto s = example();
+    s.players.front().roleId = 1;
+    s.players.push_back({{mate, 10}, {Cannon, Guard, Shot, Gas},
+                         std::vector<Id>{Cannon, Guard, Shot, Gas}, 2});
+    s.intents = {{mate, 6}, {train, 4}};
+    return s;
+}
+
+// Runnable B06 example: the higher ID was configured first.
+void coop() {
+    Battle b;
+    const auto start = b.start(duo());
+    const auto a = ok(start);
+    const auto partner = b.replyFor(other, a.version).value();
+    const auto p = ok(partner);
+    CHECK(a.players.size() == 2 && a.players[0].unit.actor == player);
+    CHECK(a.players[1].unit.actor == mate && a.players[1].roleId == 2);
+    CHECK(p.player.actor == mate && p.roleId == 2 && p.players[0].roleId == 1);
+    CHECK(a.drawCount == 4 && p.drawCount == 0 && a.energy == 3 && p.energy == 3);
+    CHECK(hand(a) == std::vector<Id>({Shot, Guard, Fortify, Gas}));
+    CHECK(hand(p) == std::vector<Id>({Cannon, Guard, Shot, Gas}));
+    for (const Reply* r : {&start, &partner}) {
+        CHECK(count(*r, EventType::Announced) == 1 && count(*r, EventType::Drew) == 4);
+        for (const auto& e : r->events) {
+            if (e.card) CHECK(e.type == EventType::Drew && e.target == r->state->player.actor);
+        }
+    }
+    CHECK(start.events.back().sequence == partner.events.back().sequence);
+    const auto waiting = b.endTurn(me);
+    CHECK(waiting.events.size() == 1 && waiting.events.front().type == EventType::Ended);
+    CHECK(ok(waiting).ended && waiting.state->hand.size() == 4 && !waiting.state->discardCount);
+    CHECK(waiting.state->hand.front().choices.empty());
+    denied(b.endTurn(me), Error::WrongPhase);
+    denied(b.play(me, a.hand.front().card.instance, enemy), Error::WrongPhase);
+    sameState(*waiting.state, b.view(me).value());
+    const auto guard = ok(b.play(other, p.hand[1].card.instance));
+    CHECK(guard.player.shield == 5 && guard.energy == 2 && guard.players[0].ended);
+    const auto spectator = b.view(me).value();
+    CHECK(spectator.energy == 3 && spectator.players[1].energy == 2);
+    CHECK(spectator.players[1].handCount == 3 && spectator.players[1].unit.shield == 5);
+    const auto end = b.endTurn(other);
+    const auto next = ok(end);
+    CHECK(next.round == 2 && next.player.health == 9 && next.player.shield == 0);
+    CHECK(next.intent->target == train && count(end, EventType::Announced) == 1);
+    CHECK(count(end, EventType::Health) == 1 && count(end, EventType::RoundEnded) == 1);
+    const auto first = b.replyFor(me, next.version).value();
+    CHECK(count(first, EventType::Discarded) == 4 && count(end, EventType::Discarded) == 3);
+    CHECK(!count(first, EventType::Shuffled) && count(end, EventType::Shuffled) == 1);
+    for (const Reply* r : {&first, &end}) {
+        CHECK(ok(*r).energy == 3 && !r->state->ended && r->state->hand.size() == 4);
+        CHECK(count(*r, EventType::Drew) == 4);
+        for (const auto& e : r->events)
+            if (e.card) CHECK(e.target == r->state->player.actor && e.card->instance);
+    }
+}
+
+void coopPrivacy() {
+    Battle b;
+    auto s = duo();
+    s.enemy.health = 17;
+    const auto a = ok(b.start(s));
+    const auto p = b.view(other).value();
+    const auto shot = a.hand[0].card;
+    const auto cannon = p.hand[0].card;
+    CHECK(!b.replyFor({43, mate.id}, a.version) && !b.replyFor({42, 88}, a.version));
+    denied(b.play({43, mate.id}, cannon.instance, enemy), Error::WrongBattle);
+    denied(b.endTurn({42, 88}), Error::WrongPlayer);
+    denied(b.play(me, cannon.instance, enemy), Error::NotInHand);
+    denied(b.play(other, shot.instance, enemy), Error::NotInHand);
+    denied(b.play(other, cannon.instance, mate), Error::InvalidTarget);
+    sameState(a, b.view(me).value());
+    sameState(p, b.view(other).value());
+    const auto hit = b.play(me, shot.instance, enemy);
+    checkAccepted(hit, player, shot, enemy);
+    CHECK(!b.replyFor(other, a.version));
+    auto visible = b.replyFor(other, hit.state->version).value();
+    checkAccepted(visible, player, {Shot, 0}, enemy);
+    CHECK(count(visible, EventType::Played) == 1 && !count(visible, EventType::Discarded));
+    for (const auto& e : visible.events) if (e.card) CHECK(!e.card->instance);
+    visible.state->hand.clear();
+    visible.events.clear();
+    CHECK(b.view(other)->hand.size() == 4 && !b.replyFor(other, hit.state->version)->events.empty());
+    ok(b.play(other, p.hand[1].card.instance));
+    ok(b.play(me, a.hand[2].card.instance));
+    const auto win = b.play(other, cannon.instance, enemy);
+    checkAccepted(win, mate, cannon, enemy);
+    const auto team = b.replyFor(me, win.state->version).value();
+    checkAccepted(team, mate, {Cannon, 0}, enemy);
+    CHECK(!count(team, EventType::Played) && count(team, EventType::Finished) == 1);
+    for (const auto& e : team.events) if (e.card) CHECK(!e.card->instance);
+    CHECK(team.result && win.result && team.result->outcome == Outcome::Victory);
+    CHECK(team.result->healthByPlayer == win.result->healthByPlayer);
+    denied(b.endTurn(me), Error::Finished);
+
+    Battle limited;
+    const auto original = ok(limited.start(duo()));
+    ok(limited.play(other, cannon.instance, enemy));
+    const auto spent = ok(limited.play(other, p.hand[1].card.instance));
+    CHECK(!spent.energy && spent.players[0].energy == original.energy);
+    const auto teammate = limited.view(me).value();
+    denied(limited.play(other, p.hand[2].card.instance, enemy), Error::InsufficientEnergy);
+    sameState(spent, limited.view(other).value());
+    sameState(teammate, limited.view(me).value());
+}
+
+void coopOutcomes() {
+    for (Actor target : {player, mate, train}) {
+        auto s = duo();
+        s.intents = {{target, 50}};
+        Battle b;
+        ok(b.start(s));
+        ok(b.endTurn(other));
+        const auto r = b.endTurn(me);
+        const auto result = r.result.value();
+        CHECK(result.outcome == (target == train ? Outcome::TrainLost : Outcome::PlayerLost));
+        CHECK(result.healthByPlayer.at(player.id) == (target == player ? 0 : 14));
+        CHECK(result.healthByPlayer.at(mate.id) == (target == mate ? 0 : 10));
+        CHECK(result.durability == (target == train ? 0 : 12));
+        const auto peer = b.replyFor(other, r.state->version).value();
+        CHECK(peer.result->healthByPlayer == result.healthByPlayer && peer.result->outcome == result.outcome);
+        denied(b.endTurn(other), Error::Finished);
+    }
+    Battle b;
+    auto s = duo();
+    s.enemy.health = 4;
+    const auto v = ok(b.start(s));
+    ok(b.play(me, v.hand.back().card.instance, enemy));
+    ok(b.endTurn(me));
+    const auto r = b.endTurn(other);
+    CHECK(r.result->outcome == Outcome::Victory && count(r, EventType::AttackCancelled) == 1);
+    CHECK(r.result->healthByPlayer.at(mate.id) == 10);
+}
+
+void coopRollback() {
+    auto s = duo();
+    Battle b, control;
+    s.players.back().preset->pop_back();
+    denied(b.start(s), Error::InvalidPreset);
+    s = duo();
+    s.players.back().deck.clear();
+    denied(b.start(s), Error::InvalidSetup);
+    s = duo();
+    s.intents = {{{Kind::Player, 77}, 1}};
+    denied(b.start(s), Error::InvalidSetup);
+    for (auto& config : s.players) {
+        config.preset.reset();
+        config.deck.resize(4);
+    }
+    IntentProbe probe{{mate, 1}};
+    s.intents.clear();
+    s.makeEnemyBehavior = [&] { return std::make_unique<StubBehavior>(probe); };
+    ok(b.start(s));
+    CHECK(probe.calls.size() == 1 && probe.calls[0].player.actor == player);
+    CHECK(probe.calls[0].players.size() == 2 && probe.calls[0].players[1].actor == mate);
+    const auto waiting = b.endTurn(other);
+    const auto before = b.view(me).value();
+    CHECK(probe.calls.size() == 1);
+    probe.answer = {{Kind::Enemy, mate.id}, 1};
+    denied(b.endTurn(me), Error::InvalidIntent);
+    sameState(before, b.view(me).value());
+    sameStep(waiting, b.replyFor(other, before.version).value());
+    probe.answer = {mate, 1};
+    ok(control.start(s));
+    ok(control.endTurn(other));
+    const auto retry = b.endTurn(me);
+    sameStep(retry, control.endTurn(me));
+    sameStep(b.replyFor(other, retry.state->version).value(),
+             control.replyFor(other, retry.state->version).value());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const std::map<std::string, void(*)()> cases{
+        {"coop", coop}, {"coop_privacy", coopPrivacy}, {"coop_outcomes", coopOutcomes},
+        {"coop_rollback", coopRollback},
         {"scenario", scenario}, {"setup", setup}, {"instances", instances}, {"rejection", rejection},
         {"roster", roster}, {"player_id", playerId}, {"invalid_player", invalidPlayer},
         {"piles", piles}, {"shields", shields}, {"lethal", lethal}, {"replay", replay}};

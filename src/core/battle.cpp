@@ -26,8 +26,9 @@ bool valid(const Effect& e) {
     return false;
 }
 
-bool validIntent(const Intent& intent, Actor player, Actor train) {
-    return intent.damage >= 0 && (intent.target == player || intent.target == train);
+bool validIntent(const Intent& intent, const std::vector<Unit>& players, Actor train) {
+    return intent.damage >= 0 && (intent.target == train ||
+        std::any_of(players.begin(), players.end(), [&](const Unit& p) { return intent.target == p.actor; }));
 }
 
 bool validSetup(const Setup& s) {
@@ -35,29 +36,31 @@ bool validSetup(const Setup& s) {
         return unit.actor.kind == kind && unit.actor.id != 0 && unit.health > 0 &&
                unit.shield >= 0 && unit.poison == 0;
     };
-    if (s.players.size() != 1) return false;
-    const auto& player = s.players.front();
-    if (!s.battleId || !unitOk(player.unit, Kind::Player) || !unitOk(s.train, Kind::Train) ||
-        !unitOk(s.enemy, Kind::Enemy) || player.deck.empty()) {
-        return false;
-    }
+    if (s.players.empty() || s.players.size() > 2 || !s.battleId ||
+        !unitOk(s.train, Kind::Train) || !unitOk(s.enemy, Kind::Enemy)) return false;
     if (s.maxTrainDurability && *s.maxTrainDurability < s.train.health) return false;
-    if (player.roleId == 0) return false;
-    std::set<Id> equipped;
-    for (Id id : player.relicIds) {
-        if (!id || !equipped.insert(id).second) return false;
+    std::vector<Unit> units;
+    std::size_t cards = 0;
+    for (const auto& player : s.players) {
+        if (!unitOk(player.unit, Kind::Player) || player.deck.empty() || player.roleId == 0 ||
+            (!units.empty() && units.front().actor == player.unit.actor)) return false;
+        units.push_back(player.unit);
+        std::set<Id> equipped;
+        for (Id id : player.relicIds) {
+            if (!id || !equipped.insert(id).second) return false;
+        }
+        if (player.deck.size() > std::numeric_limits<Id>::max() - cards) return false;
+        cards += player.deck.size();
+        for (Id id : player.deck) if (!s.definitions.count(id)) return false;
     }
     const bool fixed = !s.intents.empty();
     if (fixed == static_cast<bool>(s.makeEnemyBehavior)) return false;
     for (const auto& intent : s.intents) {
-        if (!validIntent(intent, player.unit.actor, s.train.actor)) return false;
+        if (!validIntent(intent, units, s.train.actor)) return false;
     }
     for (const auto& [id, def] : s.definitions) {
         if (!id || def.cost < 0 || def.effects.empty() ||
             !std::all_of(def.effects.begin(), def.effects.end(), valid)) return false;
-    }
-    for (Id id : player.deck) {
-        if (!s.definitions.count(id)) return false;
     }
     return true;
 }
@@ -72,14 +75,13 @@ Reply Battle::start(const Setup& setup) {
     if (phase_ != Phase::Idle) return reject(Error::AlreadyStarted);
     if (!validSetup(setup)) return reject(Error::InvalidSetup);
 
-    const auto& config = setup.players.front();
-    auto order = config.deck;
-    if (config.preset) {
-        auto sorted = *config.preset;
-        std::sort(order.begin(), order.end());
-        std::sort(sorted.begin(), sorted.end());
-        if (order != sorted) return reject(Error::InvalidPreset);
-        order = *config.preset;
+    for (const auto& config : setup.players) {
+        if (!config.preset) continue;
+        auto deck = config.deck;
+        auto preset = *config.preset;
+        std::sort(deck.begin(), deck.end());
+        std::sort(preset.begin(), preset.end());
+        if (deck != preset) return reject(Error::InvalidPreset);
     }
 
     // Keep this battle idle until the first announcement succeeds.
@@ -89,27 +91,33 @@ Reply Battle::start(const Setup& setup) {
         if (!next.behavior_) return reject(Error::InvalidSetup);
     }
     next.id_ = setup.battleId;
-    auto& player = next.players_.try_emplace(config.unit.actor.id).first->second;
-    player.unit = config.unit;
-    player.roleId = config.roleId;
-    player.relicIds = config.relicIds;
-    if (config.makePlayerAbility) {
-        player.ability = config.makePlayerAbility();
-        if (!player.ability) return reject(Error::InvalidSetup);
-    }
     next.train_ = setup.train;
     next.maxTrainDurability_ = setup.maxTrainDurability.value_or(setup.train.health);
     next.enemy_ = setup.enemy;
     next.definitions_ = setup.definitions;
     next.intents_ = setup.intents;
-    next.shuffleRng_.seed(setup.seed);
-    // The back of the draw pile is the next card. Assign IDs before shuffling.
-    for (std::size_t i = order.size(); i > 0; --i) {
-        player.draw.push_back({order[i - 1], static_cast<Id>(i)});
-    }
     next.emit(EventType::Started);
-    if (!config.preset) next.shuffle(player);
-    auto reply = next.beginRound(player);
+    Id offset = 0;
+    for (const auto& config : setup.players) {
+        const auto id = config.unit.actor.id;
+        auto& player = next.players_[id];
+        player.unit = config.unit;
+        player.roleId = config.roleId;
+        player.relicIds = config.relicIds;
+        if (config.makePlayerAbility) {
+            player.ability = config.makePlayerAbility();
+            if (!player.ability) return reject(Error::InvalidSetup);
+        }
+        player.rng.seed(setup.seed + static_cast<Id>(next.order_.size()));
+        next.order_.push_back(id);
+        // Disjoint instance ranges prevent playing a teammate's card by accident.
+        const auto& order = config.preset ? *config.preset : config.deck;
+        for (std::size_t i = order.size(); i > 0; --i)
+            player.draw.push_back({order[i - 1], offset + static_cast<Id>(i)});
+        offset += static_cast<Id>(order.size());
+        if (!config.preset) next.shuffle(player);
+    }
+    auto reply = next.beginRound(next.players_.at(next.order_.front()));
     if (reply.error == Error::None) *this = std::move(next);
     return reply;
 }
@@ -124,10 +132,14 @@ std::optional<View> Battle::view(Action viewer) const {
                   player.energy, player.ended, {}, player.draw.size(),
                   player.discard.size(), announced_, player.roleId, player.relicIds,
                   player.parts, player.pendingTrainShield, maxTrainDurability_};
+    for (Id id : order_) {
+        const auto& p = players_.at(id);
+        snapshot.players.push_back({p.unit, p.roleId, p.energy, p.ended, p.hand.size()});
+    }
     for (Card card : player.hand) {
         const auto& def = definitions_.at(card.definition);
         CardView item{card, def.cost, {}, def.effects};
-        if (phase_ == Phase::Player && needsTarget(def)) {
+        if (phase_ == Phase::Player && !player.ended && needsTarget(def)) {
             item.choices.push_back(enemy_.actor);
         }
         snapshot.hand.push_back(std::move(item));
@@ -153,13 +165,30 @@ Reply Battle::reject(Error error) const {
 
 Reply Battle::accepted(const PlayerState& player) {
     ++version_;
+    return replyFor({id_, player.unit.actor.id}, version_).value();
+}
+
+std::optional<Reply> Battle::replyFor(Action viewer, std::uint64_t version) const {
+    if (version != version_) return std::nullopt;
     Reply reply;
-    reply.state = view({id_, player.unit.actor.id});
-    reply.events.swap(events_);
+    reply.state = view(viewer);
+    if (!reply.state) return std::nullopt;
+    const auto owner = reply.state->player.actor;
+    for (auto event : events_) {
+        // Draw and discard belong to the target (draws have a system source).
+        if (event.type == EventType::Drew || event.type == EventType::Discarded ||
+            event.type == EventType::Shuffled) {
+            if (!(event.target == owner)) continue;
+        } else if (event.card && !(event.source == owner)) {
+            event.card->instance = 0;  // Public play and effect, never a usable instance.
+        }
+        reply.events.push_back(event);
+    }
     if (phase_ == Phase::Finished) {
-        const auto outcome = player.unit.health == 0 ? Outcome::PlayerLost :
+        const auto outcome = playerLost() ? Outcome::PlayerLost :
                              train_.health == 0 ? Outcome::TrainLost : Outcome::Victory;
-        reply.result = Result{id_, outcome, player.unit.health, train_.health};
+        reply.result = Result{id_, outcome, players_.at(order_.front()).unit.health, train_.health};
+        for (Id id : order_) reply.result->healthByPlayer[id] = players_.at(id).unit.health;
     }
     return reply;
 }
@@ -181,16 +210,11 @@ void Battle::change(int& value, int next, EventType type, Actor source, Actor ta
 }
 
 void Battle::shuffle(PlayerState& player) {
-    std::shuffle(player.draw.begin(), player.draw.end(), shuffleRng_);
+    std::shuffle(player.draw.begin(), player.draw.end(), player.rng);
     emit(EventType::Shuffled, {}, player.unit.actor);
 }
 
-Reply Battle::beginRound(PlayerState& player) {
-    changePhase(Phase::RoundStart);
-    if (++round_ > 1) {
-        change(player.unit.shield, 0, EventType::Shield, {}, player.unit.actor);
-        change(train_.shield, 0, EventType::Shield, {}, train_.actor);
-    }
+void Battle::drawHand(PlayerState& player) {
     player.ended = false;
     change(player.energy, 3, EventType::Energy, {}, player.unit.actor);
     for (int i = 0; i < 4; ++i) {
@@ -204,14 +228,30 @@ Reply Battle::beginRound(PlayerState& player) {
         player.hand.push_back(card);
         emit(EventType::Drew, {}, player.unit.actor, 0, 0, card);
     }
-    const Intent intent = behavior_
-        ? behavior_->chooseIntent({round_, player.unit, train_, enemy_})
-        : intents_[(round_ - 1) % intents_.size()];
-    if (!validIntent(intent, player.unit.actor, train_.actor)) return reject(Error::InvalidIntent);
+}
+
+Reply Battle::beginRound(const PlayerState& viewer) {
+    changePhase(Phase::RoundStart);
+    if (++round_ > 1) {
+        for (Id id : order_) {
+            auto& unit = players_.at(id).unit;
+            change(unit.shield, 0, EventType::Shield, {}, unit.actor);
+        }
+        change(train_.shield, 0, EventType::Shield, {}, train_.actor);
+    }
+    IntentContext context{round_, players_.at(order_.front()).unit, train_, enemy_};
+    for (Id id : order_) {
+        auto& player = players_.at(id);
+        drawHand(player);
+        context.players.push_back(player.unit);
+    }
+    const Intent intent = behavior_ ? behavior_->chooseIntent(context)
+                                    : intents_[(round_ - 1) % intents_.size()];
+    if (!validIntent(intent, context.players, train_.actor)) return reject(Error::InvalidIntent);
     announced_ = intent;
     emit(EventType::Announced, enemy_.actor, announced_->target, 0, announced_->damage);
     changePhase(Phase::Player);
-    return accepted(player);
+    return accepted(viewer);
 }
 
 void Battle::damage(Unit& target, int amount, Actor source, std::optional<Card> card) {
@@ -240,8 +280,13 @@ void Battle::apply(PlayerState& player, const Effect& effect, Card card) {
     }
 }
 
-bool Battle::finishIfNeeded(const PlayerState& player) {
-    if (player.unit.health && train_.health && enemy_.health) return false;
+bool Battle::playerLost() const {
+    return std::any_of(players_.begin(), players_.end(),
+                       [](const auto& entry) { return entry.second.unit.health == 0; });
+}
+
+bool Battle::finishIfNeeded() {
+    if (!playerLost() && train_.health && enemy_.health) return false;
     announced_.reset();
     changePhase(Phase::Finished);
     emit(EventType::Finished);
@@ -267,6 +312,7 @@ Reply Battle::play(Action actor, Id instance, std::optional<Actor> target) {
 
     // Validation of the entire action precedes all mutations.
     const Actor source = player.unit.actor;
+    events_.clear();
     emit(EventType::PlayAccepted, source, target.value_or(Actor{}), 0, 0, card);
     change(player.energy, player.energy - def.cost, EventType::Energy, source, source, card);
     hand.erase(it);
@@ -274,7 +320,7 @@ Reply Battle::play(Action actor, Id instance, std::optional<Actor> target) {
     emit(EventType::Discarded, source, source, 0, 0, card);
     for (const Effect& effect : def.effects) {
         apply(player, effect, card);
-        if (finishIfNeeded(player)) return accepted(player);
+        if (finishIfNeeded()) return accepted(player);
     }
     const Actor automatic = def.effects.front().recipient == Recipient::Train ? train_.actor : source;
     emit(EventType::Played, source, target.value_or(automatic), 0, 0, card);
@@ -294,32 +340,38 @@ Reply Battle::endTurn(Action actor) {
 }
 
 Reply Battle::resolveTurn(PlayerState& player) {
-    const auto source = player.unit.actor;
+    events_.clear();
     player.ended = true;
-    emit(EventType::Ended, source);
-    for (const Card card : player.hand) {
-        player.discard.push_back(card);
-        emit(EventType::Discarded, source, source, 0, 0, card);
+    emit(EventType::Ended, player.unit.actor);
+    for (Id id : order_) if (!players_.at(id).ended) return accepted(player);
+    for (Id id : order_) {
+        auto& p = players_.at(id);
+        for (Card card : p.hand) {
+            p.discard.push_back(card);
+            emit(EventType::Discarded, p.unit.actor, p.unit.actor, 0, 0, card);
+        }
+        p.hand.clear();
     }
-    player.hand.clear();
 
     changePhase(Phase::Enemy);
     const Intent action = *announced_;
     announced_.reset();
     change(enemy_.shield, 0, EventType::Shield, {}, enemy_.actor);
     if (enemy_.poison > 0) {
+        // Shared poison is not attributable to the player who ended last.
+        const Actor source = order_.size() == 1 ? player.unit.actor : Actor{};
         change(enemy_.health, std::max(0, enemy_.health - enemy_.poison),
                EventType::Health, source, enemy_.actor);
         change(enemy_.poison, enemy_.poison - 1, EventType::Poison, source, enemy_.actor);
         if (enemy_.health == 0) {
             emit(EventType::AttackCancelled, enemy_.actor, action.target);
-            finishIfNeeded(player);
+            finishIfNeeded();
             return accepted(player);
         }
     }
     Unit& target = action.target == train_.actor ? train_ : players_.at(action.target.id).unit;
     damage(target, action.damage, enemy_.actor);
-    if (finishIfNeeded(player)) return accepted(player);
+    if (finishIfNeeded()) return accepted(player);
 
     changePhase(Phase::RoundEnd);
     emit(EventType::RoundEnded);
