@@ -1,6 +1,6 @@
 # 末日列车 · 架构与协作设计 V2
 
-> **实现核对至 `main@1414aec`**　第 2 节列出当前能力。第 3 节的目标结构、第 5 节的联调流程和第 6 节的验收目标包含未实现部分。各模块可以自行选择内部实现，公共约定见[接口说明](INTERFACES.md)。
+> **主干与目标**　第 2 节列出当前能力。第 3 节的目标结构、第 5 节的联调流程和第 6 节的验收目标包含未实现部分。各模块可以自行选择内部实现，公共约定见[接口说明](INTERFACES.md)。
 
 **第一次进仓库**　先看 [README](../README.md) 和 [协作约定](../AGENTS.md)。查实现看 [battle.h](../src/core/battle.h) 与 [battle.cpp](../src/core/battle.cpp)，查规则和测试数据看 [战斗核心设计](BATTLE_CORE.md)，查现有字段和跨模块草案看 [接口说明](INTERFACES.md)。若提案与源码冲突，以源码判断现状，先讨论再变更公共接口。
 
@@ -23,7 +23,7 @@
 | 核心 | `Battle` 支持单人、单敌、一车，持有能力对象并输出状态 | 分别验收能力执行、本地双人回合和个人视图 |
 | 内容 | [两名角色和七种牌](../src/content/README.md)，[角色与三件遗物](../src/content/ABILITIES.md) 可独立产生请求 | 对接 `PlayerAbility`，验证战斗内实际变化 |
 | 敌人与冒险 | 可选固定意图表或动态策略，[掠夺者](../src/adventure/README.md) 已能按耐久选招 | 其余敌人、首领、分支、战后奖励和跨战进度 |
-| 应用与界面 | [main.cpp](../src/app/main.cpp) 打开 960 × 540 窗口，尚未接入战斗 | 先验证一次可操作战斗，再接冒险和房间 |
+| 应用与界面 | [单人战斗场景](../src/app/battle_scene.cpp) 已接入 `Battle`，可出牌、结束回合、查看日志、结算和重开 | 提供房间开战与个人战况入口，接入冒险流程 |
 | 联机 | [#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 在独立分支用模拟战况验证房间与同步 | [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15) 跟进真实双人核心、事件过滤和双机联调 |
 
 **依赖方向**　应用层组装各模块。核心声明结算所需的数据和行为接口，内容与冒险模块提供实现。界面和网络层提交请求、读取结果。读取 JSON、加载图片、收发网络消息都在核心外完成。
@@ -207,14 +207,15 @@ sequenceDiagram
 
 ### 5.2 手绘界面如何接入
 
-暂以 B 版手绘废土为视觉参考。背景远山、废城、铁轨分层滚动，车身和角色独立，按钮、数值与日志固定在屏幕上。先用 960 × 540 确认信息可读，再决定动画复杂度。
+[正式入口](../src/app/main.cpp) 调用 `createBattleScene(seed)`。[战斗场景](../src/app/battle_scene.cpp) 继承 `TrainStage`，使用分层手绘素材，直接调用本地 `Battle`。默认窗口为 960 × 540，`--large` 使用 1200 × 720。当前没有战斗动画。
 
-| 拟建组件 | 输入和职责 |
+| 已有模块 | 输入和职责 |
 | --- | --- |
-| `BattleScene` 与 `BattleController` | 场景负责展示，控制器转交操作。动画未结束时避免重复提交，不用动画回调决定伤害 |
-| `HandView` 与 `CardWidget` | 显示名称、费用、效果和目标。明确区分「自己 +5 盾」与「列车 +6 盾」。自动牌不要求选目标 |
-| `BattleHUD`、`EnemyView`、`TrainView` | 分开显示玩家和列车血盾、下一步敌人意图、中毒层数、牌堆数量，预留遗物与队友位置 |
-| `AnimationPlayer` 与 `BattleLogPanel` | 共用有序事件。先展示命中再显示终局。日志可展开查看来源、目标、数值变化和取消原因，最终数值以快照为准 |
+| `BattleScene` | 用角色初始牌组和掠夺者策略开局。选牌时保留牌实例 ID，按可选目标提交操作，用返回的快照更新显示，按事件顺序记录日志 |
+| [公共组件](../src/app/ui/components.h) | `GamePanel`、`GameButton`、`CardWidget`、`StatusBar`、`IconBadge`、`Tooltip`、`Dialog` 接收页面提供的显示数据或回调。[示例与用法](../src/app/ui/README.md) |
+| [手绘场景](../src/app/ui/train_stage.cpp) | 复用场景图层和布局。独立的 `TrainSample` 只切换展示数据，实际出牌请运行 `CoopDeckbuilder` |
+
+后续接入联机时，场景需要改为通过应用层提交操作、接收个人视图与过滤后的事件。日志和动画都以核心返回的事件为准，动画完成时不再结算伤害。
 
 ## 6. 验收清单
 

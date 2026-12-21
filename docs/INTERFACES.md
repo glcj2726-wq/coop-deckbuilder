@@ -2,13 +2,15 @@
 
 ## 在哪里找到可用接口
 
-下表按 `main@1414aec` 核对。完整的单人开局、出牌、结束回合和失败路径见[掠夺者联调测试](../tests/adventure_tests.cpp)。仅跑核心测试可链接 `battle_core`。要复用两套初始牌组和掠夺者，同时链接 `game_content` 和 `game_adventure`。
+完整的单人开局、出牌、结束回合和失败路径见[掠夺者联调测试](../tests/adventure_tests.cpp)。仅跑核心测试可链接 `battle_core`。要复用两套初始牌组和掠夺者，同时链接 `game_content` 和 `game_adventure`。
 
 | 目的 | 现有入口 | 调用方需要注意 |
 | --- | --- | --- |
 | 新建角色与牌库 | [`catalog()`](../src/content/catalog.h) 的 `starter(role, playerId)` 和 `definitions` | `starter` 返回初始单位和牌组。玩家 ID、稳定角色 ID、牌种 ID、牌实例 ID 各有用途，不能互换。 |
 | 选敌人 | [`RaiderBehavior`](../src/adventure/raider_behavior.h) 或 `Setup.intents` | 动态策略与固定表二选一。当前 `IntentContext` 只含一名玩家。 |
 | 打一场 | [`Battle`](../src/core/battle.h) 的 `start / view / play / endTurn` | 单人结束即推进敌方阶段。终局操作的 `Reply.result` 仅含 `battleId / outcome / playerHealth / durability`。 |
+| 运行单人战斗 | [`createBattleScene(seed)`](../src/app/battle_scene.h) 与[场景实现](../src/app/battle_scene.cpp) | 场景组装工程师和动态掠夺者，直接调用本地 `Battle`。成功时读取 `Reply.state`、`events` 和 `result`，拒绝时保留原战况。 |
+| 复用界面组件 | 链接 `shared_ui`，使用 [`railui`](../src/app/ui/components.h) | [组件样例](../src/app/ui/README.md)演示布局、点击回调和换图。页面传入显示数据，组件不结算战斗。 |
 | 查展示数据与奖励候选 | [`roleLabel / relicLabel / cardLabel / rewardPool`](../src/content/abilities.h) | 牌名按定义 ID 查，费用和目标读 `CardView`，实际操作传实例 ID。奖励候选不含掉落权重。 |
 | 适配角色与遗物 | `PlayerSetup.makePlayerAbility`、`PlayerAbility`、[`content::Loadout`](../src/content/ABILITIES.md) | 前两者是核心接口，后者是内容规则对象。尚无自动适配和效果执行。 |
 
@@ -51,7 +53,7 @@ battle::Battle fight;
 auto reply = fight.start(setup);
 ```
 
-**供内容层适配的契约**　`PlayerAbility::onEvent` 应无状态、确定性、无副作用。未来调用时，`AbilityContext` 提供事件当时的 `owner`、`train`、`enemy` 单位副本及持有者的能量、零件、待发护盾和列车上限。`playedEffects` 对应 `Played` 的本次实际牌效，保留顺序，其他时点为空。请据此判断护车和施毒，不按牌种回查全局牌库。
+**供内容层适配的契约**　`PlayerAbility::onEvent` 应无状态、确定性、无副作用。未来调用时，`AbilityContext` 提供事件当时的 `owner`、`train`、`enemy` 单位副本及持有者的能量、零件、待发护盾和列车上限。`playedEffects` 对应 `Played` 的本次实际牌效，保留顺序，其他时点为空。适配器应把这组效果传给 `content::Context::playedEffects`。[Loadout::onEvent](../src/content/abilities.cpp) 已按这组效果判断护车和施毒，同一张牌的同类效果只计一次，见[能力测试](../tests/ability_tests.cpp)。
 
 `AbilityPlan` 返回更新后的 `nextParts` 和有序 `requests`。每个 `AbilityRequest` 包含 `change`（`TrainShield`、`Poison`、`Repair` 或 `ShieldAfterReset`）、目标 `target`、数值 `amount` 和可选来源 `relicId`，角色能力不填来源遗物。内容层负责适配 `Loadout`，核心不依赖 `game_content`。
 
@@ -126,6 +128,7 @@ auto reply = fight.start(setup);
 
 以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。房间模拟可按 [#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16) 独立验收。真实双人开局示例、个人视图与事件过滤、应用层操作入口仍待提供。
 
+- **选角编号**　按 [#15 选角约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7889286981)，房间用 0 表示未选，1 表示工程师，2 表示研究员。显式映射到 `content::Role`，不要直接强转。两人角色不同，组装时工程师在前、研究员在后，各自保留原玩家 ID。显示信息用 `roleLabel` 查询。
 - **房间与开战**　联机模块交给应用两组玩家 ID、角色 ID 和本机身份。房主应用生成新战斗编号并组装配置，开局失败留在房间。双方收到各自的首份视图后进入战斗。
 - **回合与结算**　两人可以交替出牌。A 结束后再操作返回 `WrongPhase`，B 仍可行动。全员结束后敌人只行动一次。任一玩家倒下或车毁即全队失败。正式战斗中断线则提示中断、回菜单、不发奖励。
 - **可见性**　公开车况、敌人意图、双方角色、生命、盾、能量、结束标记、手牌张数和已打出的牌种与效果。手牌详情、实例 ID、费用、可选目标、个人牌堆和弃牌堆张数仅本人可见。核心按接收者过滤快照与事件，包括 `PlayAccepted`、抽牌、未公开弃牌和致胜牌。联机层分别发送，不广播原始 `Reply`。

@@ -12,13 +12,16 @@
 
 | 模块 | 可用内容 | 复验入口 |
 | --- | --- | --- |
+| [战斗界面](src/app/battle_scene.cpp) | 单人实战已接入手绘场景。`shared_ui` 提供七个 `railui` 组件，可用于房间、选牌与奖励页面 | [组件用法与独立样例](src/app/ui/README.md) |
 | [战斗核心](src/core/battle.h) | 出牌、回合、意图预告、胜负、玩家能力配置与只读快照 | [单场规则与回滚](tests/battle_tests.cpp) |
-| [角色与卡牌](src/content/README.md) | 工程师、研究员、7 种牌、两套初始牌组。角色与遗物能独立生成效果请求，核心尚未执行 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
+| [角色与卡牌](src/content/README.md) | 工程师、研究员、7 种牌、两套初始牌组。角色与遗物按本次实际牌效判断护车和施毒，核心尚未执行能力请求 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
 | [冒险与敌人](src/adventure/README.md) | 掠夺者能按车况选招。第一轮护车会影响第二轮的攻击目标 | [两名角色分别迎战掠夺者](tests/adventure_tests.cpp) |
 
 **待联调**　核心还没有执行角色与遗物请求。双人核心、按玩家过滤的战况与事件、完整章节和双人战斗界面仍需接入。分工见 [AGENTS.md](AGENTS.md)。
 
-**分支进度**　[#19](https://github.com/glcj2726-wq/coop-deckbuilder/pull/19) 的实际牌效判断和基础牌组平衡性测试已纳入基线。[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 使用模拟战斗验证房间与通信，未纳入本分支测试。
+**主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。
+
+**分支进度**　[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 使用模拟战斗验证房间与通信，尚未合入 `main`。
 
 ## 从干净仓库运行
 
@@ -30,7 +33,7 @@
 .\scripts\build.ps1 -TestsOnly
 ```
 
-`00902a9c` 基线共注册 27 项 CTest，含工具链 1 项、战斗 11 项、内容 11 项、冒险 4 项。图形界面另行实测，不计入这 27 项。
+主干共注册 27 项 CTest，含工具链 1 项、战斗 11 项、内容 11 项、冒险 4 项。图形界面另行实测，不计入这 27 项。
 
 想看一场战斗如何改变下一轮预告，可对照 `adventure.engineer` 和 `adventure.researcher`。首轮只打「掩护射击」，车剩 8 耐久，第二轮敌人攻击玩家 9 点。改用「腐蚀弹」，车剩 2 耐久，下一击追打列车 4 点。`battle.scenario` 使用固定牌序和固定意图，单独验证中毒致死时取消攻击。
 
