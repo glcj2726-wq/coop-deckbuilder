@@ -92,12 +92,12 @@ battle::Battle fight;
 auto reply = fight.start(setup);
 ```
 
-- 第一版策略须无状态、确定性、无副作用。只读从 1 开始的 `round` 和 `player`、`train`、`enemy` 三个 `Unit` 值副本。不要保留上下文引用、访问随机源或按调用次数选招。
+- 第一版策略须无状态、确定性、无副作用。从 `IntentContext` 读取从 1 开始的 `round`、按配置顺序排列的 `players`、列车 `train` 和敌人 `enemy`。旧字段 `player` 只表示首位玩家，双人选招应遍历 `players`。不要保留上下文引用、访问随机源或按调用次数选招。
 - 每回合抽牌后、进入玩家阶段前调用一次。返回的 `target` 必须等于本场玩家或列车的完整 `Actor`，`damage` 必须非负。核心保存到 `View.intent` 并发出一次 `Announced`。查看、出牌和执行都不重选。敌人中毒致死时发出 `AttackCancelled` 并结束战斗。
 - 两种来源都缺失或同时提供、工厂返回空指针、固定表中任一项非法，均返回 `InvalidSetup`。策略返回非法意图则返回 `InvalidIntent`。两类拒绝都不返回快照、事件或结果。
 - 首次选招失败后仍可在原对象上重新 `start`。下一回合选招失败会撤销整次 `endTurn`，包括攻击、毒伤、弃抽牌、洗牌随机数进度、事件序号和版本。上次预告和玩家操作权保留。重试会重新选招，相同输入下确定性策略会给出相同结果。核心无法撤销策略对外部对象的修改。
 
-**已接入的例子**　[掠夺者](../src/adventure/README.md) 首轮攻击列车 10 点。之后耐久不超过 4 时打列车 4 点，否则打玩家 9 点。用 `adventure.threshold` 检查边界，用 `adventure.poison_cancel` 检查中毒致死。
+**已接入的例子**　[掠夺者](../src/adventure/README.md) 首轮攻击列车 10 点。之后耐久不超过 4 时打列车 4 点，否则打首位玩家 9 点。双人目标选择策略尚待冒险模块接入。用 `adventure.threshold` 检查边界，用 `adventure.poison_cancel` 检查中毒致死。
 
 ---
 
