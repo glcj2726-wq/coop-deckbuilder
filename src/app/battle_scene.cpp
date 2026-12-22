@@ -10,7 +10,6 @@ using namespace battle;
 using std::string;
 using std::to_string;
 
-constexpr int enemyMax = 28;
 constexpr int pageSize = 10;
 const Rect enemyArea(710,212,230,226);
 
@@ -69,6 +68,7 @@ string explain(const battle::Event& e) {
 
 class BattleScene final : public TrainStage {
     Battle fight_;
+    int enemyMax_ = 0;
     battle::Action actor_{0,1};
     std::uint32_t seed_;
     battle::View state_{};
@@ -88,10 +88,10 @@ class BattleScene final : public TrainStage {
         setup.battleId = ++actor_.battleId;
         setup.players.push_back(catalog.starter(content::Role::Engineer,actor_.playerId));
         setup.train = {{Kind::Train,1},12};
-        setup.enemy = {{Kind::Enemy,1},enemyMax};
         setup.definitions = catalog.definitions;
         setup.seed = seed_;
-        setup.makeEnemyBehavior = [] { return std::make_unique<adventure::RaiderBehavior>(); };
+        adventure::configureRaider(setup, 1);
+        enemyMax_ = setup.enemy.health;
         receive(fight_.start(setup));
     }
 
@@ -176,7 +176,7 @@ class BattleScene final : public TrainStage {
         text(v.intent ? "将攻击"+nameOf(v.intent->target)+"   "+to_string(v.intent->damage) :
                         "战斗结束",825,122,16);
         plaque(716,140,218,30,true);
-        text("掠夺者  "+to_string(v.enemy.health)+" / "+to_string(enemyMax)+
+        text("掠夺者  "+to_string(v.enemy.health)+" / "+to_string(enemyMax_)+
              "    毒 "+to_string(v.enemy.poison),825,155,15);
         text("能量",88,414,16);
         text(to_string(v.energy),87,462,31);

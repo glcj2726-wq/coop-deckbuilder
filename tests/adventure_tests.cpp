@@ -38,7 +38,7 @@ void threshold() {
     check(train, 4);
 }
 
-Setup encounter(Role role, Id firstCard, int enemyHealth = 28) {
+Setup encounter(Role role, Id firstCard) {
     const auto& data = content::catalog();
     auto pilot = data.starter(role, player.id);
     // Pin only the card under test without depending on catalog order.
@@ -47,8 +47,8 @@ Setup encounter(Role role, Id firstCard, int enemyHealth = 28) {
     auto first = std::find(order.begin(), order.end(), firstCard);
     CHECK(first != order.end());
     std::iter_swap(order.begin(), first);
-    Setup setup{me.battleId, {pilot}, {train, 12}, {enemy, enemyHealth}, data.definitions, {}};
-    setup.makeEnemyBehavior = [] { return std::make_unique<adventure::RaiderBehavior>(); };
+    Setup setup{me.battleId, {pilot}, {train, 12}, {}, data.definitions, {}};
+    adventure::configureRaider(setup, enemy.id);
     return setup;
 }
 
@@ -108,13 +108,108 @@ void roleScenario(Role role) {
 
 void poisonCancel() {
     Battle battle;
-    playOpening(battle, encounter(Role::Researcher, gas, 4));
+    auto setup = encounter(Role::Researcher, gas);
+    setup.enemy.health = 4;
+    playOpening(battle, setup);
     const auto end = battle.endTurn(me);
     CHECK(end.result && end.result->outcome == Outcome::Victory);
     CHECK(end.state && !end.state->intent && end.state->enemy.health == 0);
     CHECK(end.state->train.health == 12 && end.state->player.health == 14);
     CHECK(count(end, EventType::AttackCancelled) == 1);
     CHECK(count(end, EventType::Announced) == 0);
+}
+
+void raiderSetup() {
+    auto setup = encounter(Role::Engineer, coveringShot);
+    setup.seed = 101;
+    setup.train.health = 7;
+    setup.maxTrainDurability = 12;
+    setup.enemy = {{Kind::Enemy, 99}, 1, 3, 2};
+    setup.makeEnemyBehavior = {};
+    setup.intents = {{player, 5}};
+    adventure::configureRaider(setup, enemy.id);
+    CHECK(setup.intents.empty() && setup.makeEnemyBehavior);
+    CHECK(setup.enemy.actor == enemy && setup.enemy.health == 28);
+    CHECK(setup.enemy.shield == 0 && setup.enemy.poison == 0);
+    CHECK(setup.battleId == me.battleId && setup.seed == 101);
+    CHECK(setup.train.actor == train && setup.train.health == 7 && setup.maxTrainDurability == 12);
+    Battle fight;
+    checkAnnouncement(fight.start(setup), train, 10);
+    adventure::configureRaider(setup, 0);
+    CHECK(Battle{}.start(setup).error == Error::InvalidSetup);
+}
+
+// Researcher has the smaller player ID. Ties must still favor the engineer.
+constexpr Actor researcher{Kind::Player, 11};
+constexpr Action partner{me.battleId, researcher.id};
+
+Setup coopSetup() {
+    auto setup = encounter(Role::Engineer, coveringShot);
+    setup.players.push_back(content::catalog().starter(Role::Researcher, researcher.id));
+    setup.players[0].roleId = 1;
+    setup.players[1].roleId = 2;
+    return setup;
+}
+
+void coopTargets() {
+    for (int health : {14, 11}) {
+        auto setup = coopSetup();
+        setup.players[1].unit.health = health;
+        const Actor expected = health == 14 ? player : researcher;
+        Battle fight;
+        const auto start = fight.start(setup);
+        checkAnnouncement(start, train, 10);
+        const auto waiting = fight.endTurn(partner);
+        CHECK(waiting.state && waiting.state->round == 1 && waiting.state->train.health == 12);
+        CHECK(count(waiting, EventType::Announced) == 0);
+        const auto shot = start.state->hand.at(0).card.instance;
+        CHECK(fight.play(me, shot, enemy).error == Error::None);
+        const auto next = fight.endTurn(me);
+        checkAnnouncement(next, expected, 9);
+        CHECK(next.state->round == 2 && next.state->train.health == 8);
+        const auto second = fight.replyFor(partner, next.state->version);
+        CHECK(second && second->state && second->state->player.actor == researcher);
+        checkAnnouncement(*second, expected, 9);
+        CHECK(fight.endTurn(me).error == Error::None);
+        const auto hit = fight.endTurn(partner);
+        CHECK(hit.state && hit.state->round == 3 && count(hit, EventType::Health) == 1);
+        CHECK(hit.state->players.at(0).unit.health == (health == 14 ? 5 : 14));
+        CHECK(hit.state->players.at(1).unit.health == (health == 14 ? 14 : 2));
+    }
+}
+
+// Trigger a repair across the pursuit threshold without depending on a role adapter.
+struct RepairOnPlay final : PlayerAbility {
+    AbilityPlan onEvent(const AbilityContext& ctx, const Event& event) const override {
+        AbilityPlan plan{ctx.parts, {}};
+        if (event.type == EventType::Played && event.source == ctx.owner.actor) {
+            plan.requests.push_back({AbilityChange::Repair, ctx.train.actor, 7});
+        }
+        return plan;
+    }
+};
+
+void coopRepair() {
+    auto setup = coopSetup();
+    auto& engineer = setup.players.front();
+    engineer.deck = {1};  // A single, repeatable shot with no shield.
+    engineer.preset.reset();
+    engineer.makePlayerAbility = [] { return std::make_unique<RepairOnPlay>(); };
+    Battle fight;
+    checkAnnouncement(fight.start(setup), train, 10);
+    CHECK(fight.endTurn(partner).error == Error::None);
+    const auto next = fight.endTurn(me);
+    checkAnnouncement(next, train, 4);
+    CHECK(next.state->train.health == 2);
+    const auto repaired = fight.play(me, next.state->hand.at(0).card.instance, enemy);
+    CHECK(repaired.state && repaired.state->train.health == 9);
+    CHECK(count(repaired, EventType::Announced) == 0);
+    checkPreview(*repaired.state, train, 4);
+    checkPreview(fight.view(partner).value(), train, 4);
+    CHECK(fight.endTurn(me).error == Error::None);
+    const auto third = fight.endTurn(partner);
+    CHECK(third.state && third.state->train.health == 5);
+    checkAnnouncement(third, player, 9);
 }
 }  // namespace
 
@@ -126,6 +221,9 @@ int main(int argc, char** argv) {
         else if (test == "engineer") roleScenario(Role::Engineer);
         else if (test == "researcher") roleScenario(Role::Researcher);
         else if (test == "poison_cancel") poisonCancel();
+        else if (test == "raider_setup") raiderSetup();
+        else if (test == "coop_targets") coopTargets();
+        else if (test == "coop_repair") coopRepair();
         else throw std::runtime_error("Unknown adventure test: " + test);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

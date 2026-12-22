@@ -16,7 +16,7 @@ target_link_libraries(game_adventure PUBLIC battle_core)
 if(BUILD_TESTING)
     add_executable(adventure_tests tests/adventure_tests.cpp)
     target_link_libraries(adventure_tests PRIVATE game_adventure game_content)
-    foreach(case IN ITEMS threshold engineer researcher poison_cancel)
+    foreach(case IN ITEMS threshold engineer researcher poison_cancel raider_setup coop_targets coop_repair)
         add_test(NAME adventure.${case} COMMAND adventure_tests ${case})
     endforeach()
 
