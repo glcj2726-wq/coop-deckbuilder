@@ -13,7 +13,20 @@ add_subdirectory(src/content)
 add_library(game_adventure STATIC src/adventure/raider_behavior.cpp src/adventure/raider_behavior.h)
 target_link_libraries(game_adventure PUBLIC battle_core)
 
+add_library(battle_session STATIC src/app/battle_session.cpp src/app/battle_session.h)
+target_link_libraries(battle_session PUBLIC game_adventure game_content)
+
 if(BUILD_TESTING)
+    add_executable(session_demo tests/session_demo.cpp)
+    target_link_libraries(session_demo PRIVATE battle_session)
+    add_test(NAME session.demo COMMAND session_demo)
+
+    add_executable(session_tests tests/session_tests.cpp)
+    target_link_libraries(session_tests PRIVATE battle_session)
+    foreach(case IN ITEMS start order targeting repair delivery rematch finish_race loadouts carry retry)
+        add_test(NAME session.${case} COMMAND session_tests ${case})
+    endforeach()
+
     add_executable(adventure_tests tests/adventure_tests.cpp)
     target_link_libraries(adventure_tests PRIVATE game_adventure game_content)
     foreach(case IN ITEMS threshold engineer researcher poison_cancel raider_setup coop_targets coop_repair)
