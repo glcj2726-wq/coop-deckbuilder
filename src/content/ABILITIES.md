@@ -4,7 +4,7 @@
 
 ## 当前能用的部分
 
-链接 `game_content` 并包含 `content/abilities.h`。内容层读取事件与只读快照，返回零件数和有序请求。当前 Battle 尚未调用这些规则。下面的效果需要核心执行，界面只展示结果。保留原来的七张普通牌和两套十张初始牌组。
+链接 `game_content` 并包含 `content/abilities.h`。内容层读取事件与只读快照，返回零件数和有序请求。使用下方配置入口时 Battle 会执行这些请求。保留原来的七张普通牌和两套十张初始牌组。
 
 | 角色或遗物 | 触发 | 规则 |
 | --- | --- | --- |
@@ -14,11 +14,30 @@
 | 毒液增幅器 2 | 自己的 Played | 一张含施毒效果的牌额外施毒 1 层，复合牌仅一次 |
 | 应急电池 3 | RoundEnded | 持有者有剩余能量时，记录奖励，下回合清盾后给列车加 3 盾 |
 
-## 核心已提供什么
+## 在应用层绑定能力
 
-[`battle.h`](../core/battle.h) 已提供 `PlayerSetup.roleId / relicIds / makePlayerAbility`、`Setup.maxTrainDurability` 和 `View` 的零件与待发护盾字段。核心能创建并保存能力对象，尚未调用其 `onEvent`。
+链接 game_content，包含 [content/battle_adapter.h](battle_adapter.h)。以下为双人独立遭遇示例，玩家 ID 与选角 ID 分开。单人时只传一名玩家。
 
-内容层适配时区分两个类型。`battle::AbilityContext` 提供事件发生时的单位和实际牌效，`content::Context` 是 `Loadout` 的输入。基线 `1414aec` 只有前者含 `playedEffects`，[#19](https://github.com/glcj2726-wq/coop-deckbuilder/pull/19) 在内容层补充该字段。以所在分支的 [abilities.h](abilities.h) 为准。`Loadout` 只产出计划，不能把它直接当作 `battle::PlayerAbility` 传给工厂。
+```cpp
+using content::Relic;
+battle::Setup setup;
+setup.battleId = 42;
+setup.players = {
+    content::makeStarter(7, 1, {Relic::Armor, Relic::Battery}),
+    content::makeStarter(3, 2, {Relic::Amplifier, Relic::Battery})
+};
+setup.train = {{battle::Kind::Train, 8}, 8};
+setup.maxTrainDurability = 12;
+setup.enemy = {{battle::Kind::Enemy, 9}, 28};
+setup.definitions = content::catalog().definitions;
+setup.intents = {{setup.train.actor, 10}};
+battle::Battle battleInstance;
+auto reply = battleInstance.start(setup);
+```
+
+房间角色 1 为工程师、2 为研究员。未选角色、未知角色或同一玩家重复装备应在应用层拦截，否则配置入口会抛出 std::invalid_argument。不同玩家可携带同款遗物。示例装备仅用于演示。
+
+后续关卡先恢复保存的生命和牌组，再调用 `content::bindAbilities(player, roleId, equipment)`，避免用初始数据覆盖进度。工厂按值持有配置，每次开战创建独立适配器。只调用旧的 catalog().starter 不启用能力。适配器将核心快照和实际牌效交给 Loadout，保留请求顺序和遗物来源。核心执行状态修改及回滚。
 
 ## 单独调用内容规则
 
@@ -51,4 +70,4 @@ rewardPool 返回当前角色初始牌种去重后的候选 ID，工程师 1–6
 
 ## Windows 复验
 
-仓库根目录运行 `./scripts/build.ps1 -TestsOnly`。七组能力测试覆盖零件和耐久上限、引爆准入与预览、三遗物同装备、致胜牌、空装备和零能量、角色展示和奖励。equipment 和 finisher 使用 Battle 的真实事件验证追加请求。未模拟核心回写、UI 和联机。
+仓库根目录运行 `./scripts/build.ps1 -TestsOnly`。七组能力测试覆盖零件和耐久上限、引爆准入与预览、三遗物同装备、致胜牌、空装备和零能量、角色展示和奖励。equipment 和 finisher 使用 Battle 的真实事件验证追加请求。另有 [四组联调测试](../../tests/content_battle_tests.cpp) 使用真实 Battle 与 Loadout 检查绑定、维修与遗物来源、队友隔离及双人电池 0/3/6 点护盾。未覆盖 UI 和局域网传输。

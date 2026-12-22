@@ -1,8 +1,8 @@
 # 角色与初始牌组 · 苏健宇
 
-普通卡牌写在 [cards.json](cards.json) 中，每项效果按 `[效果类型, 目标, 数值]` 配置。CMake 配置时生成 `cards.inc`，改配置后重新构建。不要手改生成文件。编号 1 至 5 沿用战斗测试，6 和 7 暂用于两张特色牌。工程师和研究员的配置见 [catalog.cpp](catalog.cpp)，均为 14 生命、10 张牌。[能力与遗物规则](ABILITIES.md) 已能独立测试，战斗核心尚未执行这些请求。
+普通卡牌写在 [cards.json](cards.json) 中，每项效果按 `[效果类型, 目标, 数值]` 配置。CMake 配置时生成 `cards.inc`，改配置后重新构建。不要手改生成文件。编号 1 至 5 沿用战斗测试，6 和 7 暂用于两张特色牌。工程师和研究员的配置见 [catalog.cpp](catalog.cpp)，均为 14 生命、10 张牌。[能力与遗物规则](ABILITIES.md) 已可通过 [battle_adapter.h](battle_adapter.h) 的 makeStarter 或 bindAbilities 接入战斗。
 
-## 接入示例
+## 基础牌组示例（不启用能力）
 
 调用方链接 game_content，包含 content/catalog.h。以下仅填充新冒险的角色和牌库，调用方还要提供战斗编号、列车、敌人和意图。后续战斗沿用冒险保存的生命和牌组。
 
