@@ -7,7 +7,7 @@
 | 目的 | 现有入口 | 调用方需要注意 |
 | --- | --- | --- |
 | 新建角色与牌库 | [`catalog()`](../src/content/catalog.h) 的 `starter(role, playerId)` 和 `definitions` | `starter` 返回初始单位和牌组。玩家 ID、稳定角色 ID、牌种 ID、牌实例 ID 各有用途，不能互换。 |
-| 选敌人 | [`RaiderBehavior`](../src/adventure/raider_behavior.h) 或 `Setup.intents` | 动态策略与固定表二选一。`IntentContext.players` 按配置顺序提供所有玩家，旧字段 `player` 是首位玩家副本。 |
+| 选敌人 | [`adventure::configureRaider(setup, enemyId)`](../src/adventure/raider_behavior.h) 或 `Setup.intents` | `configureRaider` 设置 28 生命的掠夺者，清空固定意图并注入动态策略，保留玩家、列车和种子。`IntentContext.players` 按配置顺序提供所有玩家，旧字段 `player` 是首位玩家副本。 |
 | 打一场 | [`Battle`](../src/core/battle.h) 的 `start / view / play / endTurn` | 全部玩家结束后推进敌方阶段。用 `replyFor` 读取另一人的同版本结果。 |
 | 运行单人战斗 | [`createBattleScene(seed)`](../src/app/battle_scene.h) 与[场景实现](../src/app/battle_scene.cpp) | 场景组装工程师和动态掠夺者，直接调用本地 `Battle`。成功时读取 `Reply.state`、`events` 和 `result`，拒绝时保留原战况。 |
 | 复用界面组件 | 链接 `shared_ui`，使用 [`railui`](../src/app/ui/components.h) | [组件样例](../src/app/ui/README.md)演示布局、点击回调和换图。页面传入显示数据，组件不结算战斗。 |
@@ -103,7 +103,7 @@ auto reply = fight.start(setup);
 - 两种来源都缺失或同时提供、工厂返回空指针、固定表中任一项非法，均返回 `InvalidSetup`。策略返回非法意图则返回 `InvalidIntent`。两类拒绝都不返回快照、事件或结果。
 - 首次选招失败后仍可在原对象上重新 `start`。下一回合选招失败会撤销整次 `endTurn`，包括攻击、毒伤、弃抽牌、洗牌随机数进度、事件序号和版本。上次预告和玩家操作权保留。重试会重新选招，相同输入下确定性策略会给出相同结果。核心无法撤销策略对外部对象的修改。
 
-**已接入的例子**　[掠夺者](../src/adventure/README.md) 首轮攻击列车 10 点。之后耐久不超过 4 时打列车 4 点，否则打首位玩家 9 点。双人目标选择策略尚待冒险模块接入。用 `adventure.threshold` 检查边界，用 `adventure.poison_cancel` 检查中毒致死。
+**已接入的例子**　[掠夺者](../src/adventure/README.md) 首轮攻击列车 10 点。之后耐久不超过 4 时打列车 4 点，否则攻击生命最低的玩家 9 点，同血按开局顺序取首位。用 `adventure.threshold` 检查边界，用 `adventure.poison_cancel` 检查中毒致死。
 
 ---
 
@@ -160,4 +160,4 @@ auto reply = fight.start(setup);
 
 ## 尚待确认
 
-双人掠夺者同血时的目标顺序、列车与最后一名敌人同时归零的判定、跨战永久变化的范围及站点补给数值。
+列车与最后一名敌人同时归零的判定、跨战永久变化的范围及站点补给数值。
