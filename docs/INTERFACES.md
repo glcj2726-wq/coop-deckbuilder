@@ -12,7 +12,7 @@
 | 运行单人战斗 | [`createBattleScene(seed)`](../src/app/battle_scene.h) 与[场景实现](../src/app/battle_scene.cpp) | 场景组装工程师和动态掠夺者，直接调用本地 `Battle`。成功时读取 `Reply.state`、`events` 和 `result`，拒绝时保留原战况。 |
 | 复用界面组件 | 链接 `shared_ui`，使用 [`railui`](../src/app/ui/components.h) | [组件样例](../src/app/ui/README.md)演示布局、点击回调和换图。页面传入显示数据，组件不结算战斗。 |
 | 查展示数据与奖励候选 | [`roleLabel / relicLabel / cardLabel / rewardPool`](../src/content/abilities.h) | 牌名按定义 ID 查，费用和目标读 `CardView`，实际操作传实例 ID。奖励候选不含掉落权重。 |
-| 适配角色与遗物 | `PlayerSetup.makePlayerAbility`、`PlayerAbility`、[`content::Loadout`](../src/content/ABILITIES.md) | 前两者是核心接口，后者是内容规则对象。核心可执行请求，内容层适配尚未接入。 |
+| 适配角色与遗物 | `PlayerSetup.makePlayerAbility`、`PlayerAbility`、[`content::Loadout`](../src/content/ABILITIES.md) | 前两者是核心接口，后者是内容规则对象。[内容适配器](../src/content/battle_adapter.h) 已接入本地会话，正式场景仍走原入口。 |
 
 ## 已实现 · 单场战斗的玩家配置
 
@@ -140,13 +140,32 @@ auto reply = fight.start(setup);
 
 ### 双人战斗与联机
 
-以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。房间模拟可按 [#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16) 独立验收。双人本地核心已实现，应用层联机入口仍待提供。
+以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。房间模拟可按 [#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16) 独立验收。应用层已经提供无 Cocos 的本地会话，正式场景和 TCP 尚未接入。
 
 - **选角编号**　按 [#15 选角约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7889286981)，房间用 0 表示未选，1 表示工程师，2 表示研究员。显式映射到 `content::Role`，不要直接强转。两人角色不同，组装时工程师在前、研究员在后，各自保留原玩家 ID。显示信息用 `roleLabel` 查询。
 - **房间与开战**　联机模块交给应用两组玩家 ID、角色 ID 和本机身份。房主应用生成新战斗编号并组装配置，开局失败留在房间。双方收到各自的首份视图后进入战斗。
 - **回合与结算**　两人可以交替出牌。A 结束后再操作返回 `WrongPhase`，B 仍可行动。全员结束后敌人只行动一次。任一玩家倒下或车毁即全队失败。正式战斗中断线则提示中断、回菜单、不发奖励。
 - **可见性**　公开车况、敌人意图、双方角色、生命、盾、能量、结束标记、手牌张数和已打出的牌种与效果。手牌详情、实例 ID、费用、可选目标、个人牌堆和弃牌堆张数仅本人可见。核心按接收者过滤快照与事件，包括 `PlayAccepted`、抽牌、未公开弃牌和致胜牌。联机层分别发送，不广播原始 `Reply`。
 - **请求处理**　房主串行处理两端操作。先核对连接身份和战斗编号，再按场次、玩家、请求编号查重，最后核对版本。相同请求重发只回原结果，同号不同内容拒绝。新请求过期时只给请求方返回提示和最新个人视图，不推进版本。
+
+### #24 会话接入
+
+链接 `battle_session`，包含 [app/battle_session.h](../src/app/battle_session.h)。在仓库根目录执行 `.\scripts\build.ps1 -TestsOnly`，再运行 `.\build\tests\Release\session_demo.exe`。见[内存队列示例](../tests/session_demo.cpp)和[验收测试](../tests/session_tests.cpp)。
+
+1. 单机或房主创建一个 `BattleHost`，同一房间重开时复用它。各端分别创建 `BattleSession(localId, send, notify)`。在游戏主线程串行处理，发送与分发回调只入队，不重入房主。客机不创建战斗核心。
+2. 房主调用 `start(localId, seats, seed)`，每个席位传实际玩家 ID 和角色编号。默认使用 `makeStarter(playerId, roleId, equipment)` 和掠夺者，工程师为 1，研究员为 2，装备默认空。启动失败留房，成功后先取齐同版本个人结果，再按 `Update.recipient` 分发，首位可能是客机。两端分别用房间确认的新编号调用 `enter(confirmedBattle, opening)`，确认编号不得取自待校验的开局包。收到本人首份视图后再进战斗。
+3. 调用 `play(instance, target)` 或 `endTurn()`。返回真只表示请求已交给发送回调。`waiting()` 时不可重复操作。联机层把 #17 的按键请求映射成带实例和目标的 `Request`，按绑定身份、场次和请求号查重，比较 `expectedVersion` 与 `BattleHost::version()`。过期调用 `refresh(boundId, request)`，合法新请求才调用 `apply(boundId, request)`。只有核心成功才推进版本。
+4. 后续消息交给 `receive`。本人响应携带请求号，队友更新用 0。通知从 `Update.reply` 读取状态、事件、错误和战果。`reselect` 表示刷新并提示手动重选，不能自动重发。终局只认带战果的正式消息，先到的无战果刷新不解锁也不吞掉最后一击。传输层需保证正式结果送达。
+5. 结算回房时各端与房主分别调用 `leave()`。旧场次的请求、迟到结果和开局包均不能重开旧局。编号在同一房主对象内递增；更换房间连接时销毁旧端点并隔离旧连接队列。
+
+**装备与跨战数据**　旧的三参数开局默认列车 12/12。下例由房主传入工程师剩余生命、完整牌组和列车 10/12，研究员用初始牌组。
+
+```cpp
+app::Seat engineer{31, 1, {content::Relic::Armor}, app::PlayerProgress{7, {4, 4, 4, 4}}};
+auto error = game.start(11, {{11, 2}, engineer}, 2026, {10, 12});
+```
+
+提供进度时会话恢复生命和牌组，再用 `bindAbilities` 绑定本场装备，零件和待发盾重新开始。调用方负责提供进度，无存档读写。非法角色、重复或未知装备、无效生命、牌组或车况返回 `InvalidSetup`，不发布开局也不消耗场次编号，修正后可重试。测试用 `Starter` 只作用于未传进度的席位，显式装备会替换其能力配置。
 
 ## 最少验收例（计划）
 
