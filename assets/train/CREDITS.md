@@ -8,6 +8,10 @@ world、fx、ui、cards 共 16 幅原图采用 Codex 内置 image_gen 生成，�
 
 `cockpit/` 下的深青铜制台面、角色头像、表盘、螺母、遗物、纸卡底、回合徽章、预告、拉杆和日志图标由项目组使用 AI 图像生成，基于已确认的机械仪表台与浅扇形手牌设计。运行 PNG 从 `console.png`、`instruments.png`、`controls.png` 整理，拆分时保留透明通道并清理两个重叠裁切角。运行时文字、血条、表针及状态均由程序绘制。设计参考图未随游戏分发。
 
+动效用 `fx/battle-fx.png` 为 LCJ 提供的 Codex 内置 image_gen 原创透明图集。程序按四行四列取纹理区域，用于爆炸、枪口、毒气、护盾、维修和胜败。弹道、火花、飘字及机械运动由程序绘制。
+
+`world/researcher.png` 为 LCJ 提供的 AI 原创研究员立绘，运行版按显示尺寸缩小并保留透明通道。
+
 ## 图标
 
 以下四幅 PNG 的作者为 Lorc，来源为 [Game-icons.net](https://game-icons.net/)，许可为 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)。白色透明版本原文件保留。运行样例对能量图标作显示缩放和暖色着色。分发时请保留作者、作品和许可链接。

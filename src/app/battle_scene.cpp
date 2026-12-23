@@ -1,5 +1,6 @@
 #include "battle_scene.h"
 #include "app/battle_cockpit.h"
+#include "app/battle_effects.h"
 
 #include <algorithm>
 #include <array>
@@ -84,6 +85,7 @@ class BattleScene final : public SessionBattleScene {
         std::vector<string> history;
         string feedback;
         int enemyMax = 0;
+        std::optional<View> presented;
     };
 
     std::array<Endpoint, 2> players_;
@@ -96,6 +98,8 @@ class BattleScene final : public SessionBattleScene {
     std::optional<Id> selected_;
     bool reading_ = false;
     bool failed_ = false;
+    BattleEffects fx_;
+    std::optional<Vec2> aimFrom_;
 
     Endpoint& active() { return players_[active_]; }
     const View& view() { return active().session->view().value(); }
@@ -113,12 +117,16 @@ class BattleScene final : public SessionBattleScene {
             endpoint.history.clear();
             endpoint.result.reset();
             endpoint.feedback.clear();
+            endpoint.presented.reset();
         }
         selected_.reset();
         reading_ = false;
         requests_.clear();
         deliveries_.clear();
         host_->leave();
+        fx_.reset();
+        resetBattleMotion();
+        setBattleCrew(false,false);
         std::vector<app::Seat> seats;
         const auto add = [&](Id id, Id role) {
             app::Seat seat{id, role};
@@ -146,7 +154,12 @@ class BattleScene final : public SessionBattleScene {
         deliveries_.clear();
     }
 
-    void update(float) override {
+    void update(float dt) override {
+        fx_.update(dt);
+        const bool running=active().session && active().session->view() && !active().result;
+        advanceBattle(dt,running,fx_.chase(),fx_.shake());
+        fx_.aim(aimFrom_,{820,335},selected_.has_value() && !reading_);
+        if (!host_) return;
         // Deliver all of one operation before the host resolves the next.
         auto pending = std::move(requests_);
         requests_.clear();
@@ -179,8 +192,11 @@ class BattleScene final : public SessionBattleScene {
         }
         if (i == active_) {
             selected_.reset();
-            if (!reading_) render();
+            if (!update.reselect && state)
+                fx_.accept(reply,endpoint.presented ? &*endpoint.presented : nullptr);
+            if (!reading_) render(state && endpoint.presented ? &*endpoint.presented : nullptr);
         }
+        if (state) endpoint.presented=*state;
     }
 
     bool canAct() {
@@ -239,8 +255,9 @@ class BattleScene final : public SessionBattleScene {
         hud_->addChild(b);
     }
 
-    void render() {
+    void render(const View* before = nullptr) {
         hud_->removeAllChildren();
+        aimFrom_.reset();
         reading_ = false;
         if (!active().session->view()) {
             plaque(265,188,430,135);
@@ -251,27 +268,27 @@ class BattleScene final : public SessionBattleScene {
         }
 
         const auto& v = view();
-        cockpit::status(hud_,skin_,v,active().enemyMax);
+        bool engineer=false, researcher=false;
+        for (const auto& player : v.players) {
+            engineer = engineer || player.roleId==1;
+            researcher = researcher || player.roleId==2;
+        }
+        setBattleCrew(engineer,researcher);
+        cockpit::status(hud_,skin_,v,active().enemyMax,before);
         cockpit::turn(hud_,skin_,v);
-        cockpit::instruments(hud_,skin_,v);
+        cockpit::instruments(hud_,skin_,v,before);
         cockpit::logButton(hud_,skin_,[this] {
             const int count = static_cast<int>(active().history.size());
             showLog(count,count);
         });
         if (local_ && local_->coopDemo)
-            button(193,514,78,"换视角",[this]{ active_ = 1-active_; selected_.reset(); render(); });
+            button(193,514,78,"换视角",[this]{ active_ = 1-active_; selected_.reset(); fx_.reset(); render(); });
         if (local_ && local_->demoRelics) text("演示遗物",797,385,12);
         else if (local_ && local_->coopDemo) text("同机双人",797,385,12);
 
         if (active().result) {
             showResult();
             return;
-        }
-        if (selected_) {
-            auto* outline = DrawNode::create();
-            outline->drawRect(enemyArea.origin,{enemyArea.getMaxX(),enemyArea.getMaxY()},
-                              Color4F(1,0.85f,0.32f,0.82f));
-            hud_->addChild(outline);
         }
         const bool enabled = canAct();
         for (std::size_t i=0;i<v.hand.size();++i) {
@@ -280,8 +297,16 @@ class BattleScene final : public SessionBattleScene {
             const auto slot = static_cast<float>(i)-(static_cast<float>(v.hand.size())-1)*0.5f;
             const bool selected = selected_ == id;
             const float top = 444.f + std::abs(slot)*4.f - (selected ? 9.f : 0.f);
-            cockpit::handCard(hud_,skin_,describe(item),{485.f+slot*113.f,540.f-top},
-                              slot*6.2f,enabled,selected,[this,id]{ choose(id); });
+            const Vec2 position(485.f+slot*113.f,540.f-top);
+            auto* card=cockpit::handCard(hud_,skin_,describe(item),position,
+                                        slot*6.2f,enabled,selected,[this,id]{ choose(id); });
+            if (selected) aimFrom_=position+Vec2(0,52);
+            const bool fresh=before && std::none_of(before->hand.begin(),before->hand.end(),
+                [id](const CardView& old){ return old.card.instance==id; });
+            if (fresh) {
+                card->setPosition(position+Vec2(-13,-14));
+                card->runAction(EaseOut::create(MoveTo::create(0.20f+0.035f*static_cast<float>(i),position),2.f));
+            }
         }
         const auto& feedback = active().feedback;
         const bool waiting = active().session->waiting();
@@ -341,7 +366,8 @@ public:
     CREATE_FUNC(BattleScene);
 
     bool init() override {
-        if (!TrainStage::initCockpit()) return false;
+        if (!TrainStage::initMovingBattle()) return false;
+        fx_.attach(this,skin_);
         auto* world = EventListenerTouchOneByOne::create();
         world->onTouchBegan = [this](Touch*,cocos2d::Event*) { return selected_ && !reading_; };
         world->onTouchEnded = [this](Touch* t,cocos2d::Event*) { target(t->getLocation()); };
@@ -366,6 +392,7 @@ public:
         returnToRoom_ = std::move(returnToRoom);
         addEndpoint(0, local, std::move(send));
         render();
+        scheduleUpdate();
     }
 
     bool enter(Id confirmedBattle, const app::Update& opening) override {

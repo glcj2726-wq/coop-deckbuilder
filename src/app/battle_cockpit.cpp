@@ -54,14 +54,20 @@ void divider(DrawNode* canvas, float x) {
     canvas->drawSegment(at(x+2,327),at(x+2,353),0.7f,Color4F(0.22f,0.16f,0.10f,1));
 }
 
-void bar(DrawNode* canvas, float x, float y, float width, int current, int max, bool enemy = false) {
+void bar(DrawNode* canvas, float x, float y, float width, int current, int max,
+         int prior, bool enemy = false) {
     const auto a = at(x,y+6);
     canvas->drawSolidRect(a,a+Vec2(width,7),Color4F(0.68f,0.48f,0.25f,1));
     canvas->drawSolidRect(a+Vec2(1,1),a+Vec2(width-1,6),Color4F(0.08f,0.15f,0.16f,1));
-    const float ratio = max > 0 ? std::clamp(static_cast<float>(current)/max,0.f,1.f) : 0;
-    if (ratio > 0)
-        canvas->drawSolidRect(a+Vec2(2,1.5f),a+Vec2(2+(width-4)*ratio,5.5f),
-            enemy ? Color4F(0.91f,0.33f,0.18f,1) : Color4F(0.28f,0.84f,0.72f,1));
+    if (max<=0) return;
+    const auto ratio=[max](int hp){return std::clamp(static_cast<float>(hp)/max,0.f,1.f);};
+    auto* fill=DrawNode::create();
+    fill->drawSolidRect({0,0},{width-4,4},
+        enemy ? Color4F(0.91f,0.33f,0.18f,1) : Color4F(0.28f,0.84f,0.72f,1));
+    fill->setPosition(a+Vec2(2,1.5f));
+    fill->setScaleX(ratio(prior));
+    canvas->addChild(fill);
+    if (prior!=current) fill->runAction(EaseOut::create(ScaleTo::create(0.34f,ratio(current),1),2.5f));
 }
 
 int roleHealth(std::optional<Id> role, int current) {
@@ -99,6 +105,17 @@ private:
             face_->setColor({tone,tone,tone});
         }
         rim_->clear();
+        if (card_ && getParent()) {
+            const float zoom=enabled_ && hot_ && !selected_ ? 1.085f : 1.f;
+            if (zoom!=zoom_) {
+                zoom_=zoom;
+                stopActionByTag(171);
+                auto* hover=EaseOut::create(ScaleTo::create(0.11f,zoom),2.f);
+                hover->setTag(171);
+                runAction(hover);
+            }
+            setLocalZOrder(selected_ ? 3 : zoom>1.f ? 2 : 1);
+        }
         if (card_ && !enabled_)
             rim_->drawSolidRect({2,2},{getContentSize().width-2,getContentSize().height-2},Color4F(0,0,0,0.38f));
         if (card_ && (selected_ || (enabled_ && hot_))) {
@@ -112,6 +129,7 @@ private:
     DrawNode* rim_ = nullptr;
     bool card_ = false;
     bool selected_ = false;
+    float zoom_ = 1;
 };
 
 void plate(Node* parent, Vec2 center, Size size) {
@@ -159,7 +177,7 @@ std::string relicName(battle::Id id) {
     return "遗物 "+to_string(id);
 }
 
-void status(Node* hud, const Skin& skin, const View& v, int enemyMax) {
+void status(Node* hud, const Skin& skin, const View& v, int enemyMax, const View* before) {
     const bool coop = v.players.size() > 1;
     const float playerX = 260, enemyX = coop ? 717.f : 646.f;
     auto* draw = DrawNode::create();
@@ -170,7 +188,7 @@ void status(Node* hud, const Skin& skin, const View& v, int enemyMax) {
 
     write(hud,skin,"列车  "+to_string(v.train.health)+"/"+to_string(v.maxTrainDurability),at(77,333),14);
     write(hud,skin,"盾 "+to_string(v.train.shield),at(146,333),14);
-    bar(draw,24,346,140,v.train.health,v.maxTrainDurability);
+    bar(draw,24,346,140,v.train.health,v.maxTrainDurability,before ? before->train.health : v.train.health);
     if (v.relicIds.empty()) {
         write(hud,skin,"无遗物",at(211,341),14,muted);
     } else {
@@ -197,7 +215,8 @@ void status(Node* hud, const Skin& skin, const View& v, int enemyMax) {
     write(hud,skin,roleName(v.roleId)+"  "+to_string(v.player.health)+"/"+to_string(maxHealth),
           at(376,333),14);
     write(hud,skin,"盾 "+to_string(v.player.shield),at(458,333),14);
-    bar(draw,318,346,v.roleId == 1 && coop ? 77.f : 126.f,v.player.health,maxHealth);
+    bar(draw,318,346,v.roleId == 1 && coop ? 77.f : 126.f,v.player.health,maxHealth,
+        before ? before->player.health : v.player.health);
     if (v.roleId == 1) {
         const float partStart = coop ? 412.f : 500.f;
         for (int i=0;i<3;++i)
@@ -211,14 +230,17 @@ void status(Node* hud, const Skin& skin, const View& v, int enemyMax) {
         const auto maxPeer = roleHealth(peer.roleId,peer.unit.health);
         write(hud,skin,roleName(peer.roleId)+" "+to_string(peer.unit.health)+"/"+to_string(maxPeer)+
               "  盾"+to_string(peer.unit.shield),at(615,332),14,cream,143);
-        bar(draw,546,353,79,peer.unit.health,maxPeer);
+        int peerBefore=peer.unit.health;
+        if (before) for (const auto& previous : before->players)
+            if (previous.unit.actor==peer.unit.actor) peerBefore=previous.unit.health;
+        bar(draw,546,353,79,peer.unit.health,maxPeer,peerBefore);
         write(hud,skin,"能"+to_string(peer.energy)+"  牌"+to_string(peer.handCount)+
               (v.phase == Phase::Finished ? "" : peer.ended ? "  已结束" : "  行动中"),at(625,346),13,cream,145);
     }
 
     asset(hud,"raider",at(enemyX+27,341),{40,40});
     write(hud,skin,"掠夺者  "+to_string(v.enemy.health)+"/"+to_string(enemyMax),at(enemyX+105,333),14);
-    bar(draw,enemyX+53,346,103,v.enemy.health,enemyMax,true);
+    bar(draw,enemyX+53,346,103,v.enemy.health,enemyMax,before ? before->enemy.health : v.enemy.health,true);
     if (auto* poison = picture(hud,"train/icons/poison-bottle.png",at(898,333),{16,16}))
         poison->setColor(green);
     write(hud,skin,"毒 "+to_string(v.enemy.poison),at(926,333),14,green);
@@ -234,7 +256,7 @@ void turn(Node* hud, const Skin& skin, const View& v) {
     }
 }
 
-void instruments(Node* hud, const Skin& skin, const View& v) {
+void instruments(Node* hud, const Skin& skin, const View& v,const View* before) {
     asset(hud,"dial",at(86,443),{140,141});
     const Vec2 axle = at(86-70+191.f*140/382,443-70.5f+275.f*141/386);
     auto* needle = DrawNode::create();
@@ -246,12 +268,17 @@ void instruments(Node* hud, const Skin& skin, const View& v) {
     };
     for (int value=0;value<=3;++value)
         write(hud,skin,to_string(value),axle+ray(static_cast<float>(value),41),14,ink);
-    const Vec2 tip = axle+ray(static_cast<float>(std::clamp(v.energy,0,3)),54);
-    const Vec2 side = (tip-axle).getNormalized().getPerp()*2.8f;
-    const Vec2 poly[] = {axle+side, tip, axle-side};
+    needle->setPosition(axle);
+    const Vec2 tip = ray(static_cast<float>(std::clamp(v.energy,0,3)),54);
+    const Vec2 side = tip.getNormalized().getPerp()*2.8f;
+    const Vec2 poly[] = {side, tip, -side};
+    if (before && before->energy!=v.energy) {
+        needle->setRotation(36.67f*static_cast<float>(before->energy-v.energy));
+        needle->runAction(EaseOut::create(RotateTo::create(0.28f,0),2.f));
+    }
     needle->drawSolidPoly(poly,3,Color4F(0.78f,0.29f,0.09f,1));
-    needle->drawDot(axle,4.f,Color4F(0.38f,0.20f,0.08f,1));
-    needle->drawDot(axle,2.f,Color4F(1,0.71f,0.24f,1));
+    needle->drawDot(Vec2::ZERO,4.f,Color4F(0.38f,0.20f,0.08f,1));
+    needle->drawDot(Vec2::ZERO,2.f,Color4F(1,0.71f,0.24f,1));
     plate(hud,at(86,516),{109,27});
     write(hud,skin,"能量 "+to_string(v.energy)+"/3",at(86,515),16);
     for (const auto& [y,value] : {std::pair<float,string>{416.f,"抽牌 "+to_string(v.drawCount)},
@@ -261,7 +288,7 @@ void instruments(Node* hud, const Skin& skin, const View& v) {
     }
 }
 
-void handCard(Node* hud, const Skin& skin, const CardData& data, Vec2 center,
+Node* handCard(Node* hud, const Skin& skin, const CardData& data, Vec2 center,
               float angle, bool enabled, bool selected, Click click) {
     const Size size(113,151);
     auto* card = PaintedControl::create(size,std::move(click));
@@ -282,6 +309,7 @@ void handCard(Node* hud, const Skin& skin, const CardData& data, Vec2 center,
         effects->setScale(28/effects->getContentSize().height);
     card->frameCards(selected);
     card->setEnabled(enabled);
+    return card;
 }
 
 void lever(Node* hud, const Skin& skin, const string& caption, bool enabled, Click click) {
