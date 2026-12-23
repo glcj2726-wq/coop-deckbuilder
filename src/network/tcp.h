@@ -6,6 +6,8 @@
 
 namespace net
 {
+    std::string localAddress(); // Call while a Peer owns Winsock.
+
     // One host/guest connection. Drive pollLine regularly, even while waiting for input.
     class Peer
     {

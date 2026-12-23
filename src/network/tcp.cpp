@@ -63,6 +63,25 @@ namespace
 
 namespace net
 {
+    std::string localAddress()
+    {
+        char name[256]{};
+        addrinfo hints{}, *list = nullptr;
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        if (gethostname(name, sizeof(name)) || getaddrinfo(name, nullptr, &hints, &list))
+            return "127.0.0.1";
+        char address[INET_ADDRSTRLEN] = "127.0.0.1";
+        for (auto* item = list; item; item = item->ai_next)
+        {
+            auto ip = reinterpret_cast<sockaddr_in*>(item->ai_addr)->sin_addr;
+            if (ip.S_un.S_un_b.s_b1 == 127 || ip.S_un.S_un_b.s_b1 == 169) continue;
+            if (InetNtopA(AF_INET, &ip, address, sizeof(address))) break;
+        }
+        freeaddrinfo(list);
+        return address;
+    }
+
     Peer::Peer()
     {
         WSADATA data{};

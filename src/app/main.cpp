@@ -1,3 +1,4 @@
+#include "network/game_room.h"
 #include "battle_scene.h"
 #include <sstream>
 
@@ -8,13 +9,17 @@ public:
         std::wistringstream input(args);
         std::wstring arg;
         while (input >> arg) {
+            if (arg == L"--lan") lan_ = true;
             if (arg == L"--large") large_ = true;
-            if (arg == L"--seed") input >> seed_;
+            if (arg == L"--seed") input >> battle_.seed;
+            if (arg == L"--researcher") battle_.roleId = 2;
+            if (arg == L"--coop-demo") battle_.coopDemo = true;
+            if (arg == L"--demo-relics") battle_.demoRelics = true;
         }
     }
 private:
-    bool large_ = false;
-    std::uint32_t seed_ = 2026;
+    bool large_ = false, lan_ = false;
+    LocalBattleOptions battle_;
     void initGLContextAttrs() override {
         GLContextAttrs attrs{8, 8, 8, 8, 24, 8, 0};
         cocos2d::GLView::setGLContextAttrs(attrs);
@@ -30,7 +35,7 @@ private:
         director->setOpenGLView(view);
         director->setDisplayStats(false);
         view->setDesignResolutionSize(960, 540, ResolutionPolicy::SHOW_ALL);
-        auto* scene = createBattleScene(seed_);
+        auto* scene = lan_ ? net::openRoom() : createBattleScene(battle_);
         if (!scene) return false;
         director->runWithScene(scene);
         return true;

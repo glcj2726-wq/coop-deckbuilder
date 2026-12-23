@@ -6,40 +6,39 @@
 
 ## 当前进度
 
-目前 `CoopDeckbuilder` 直接进入工程师对掠夺者的单人战斗。点防御牌自动生效，点指向牌后再点掠夺者，再点原牌可取消。右上角可翻阅战斗日志，胜败后可重开同一种子。尚未接入角色能力、遗物、章节或联机。
+目前 `CoopDeckbuilder` 默认进入工程师对掠夺者的单人战斗。点防御牌自动生效，点指向牌后再点掠夺者，再点原牌可取消。右上角可翻阅战斗日志，胜败后可重开同一种子。`--researcher` 切换为研究员，`--coop-demo` 启用同机双人演示并可切换本机视角。默认空装备，`--demo-relics` 为演示配置遗物。毒素催化尚未进入牌组。
 
 默认窗口为 960 × 540，洗牌种子为 2026。构建后可运行 `.\build\win32\Release\CoopDeckbuilder.exe --large --seed 42` 使用 1200 × 720 窗口并更换种子。同一构建中可用相同种子复现牌序。资源随构建复制到程序旁的 `Resources/train`，请保留[素材署名](assets/train/CREDITS.md)。独立的[展示样例](src/app/ui/README.md)仍可单独运行。
 
 | 模块 | 可用内容 | 复验入口 |
 | --- | --- | --- |
-| [战斗界面](src/app/battle_scene.cpp) | 单人实战已接入手绘场景。`shared_ui` 提供七个 `railui` 组件，可用于房间、选牌与奖励页面 | [组件用法与独立样例](src/app/ui/README.md) |
+| [战斗界面](src/app/battle_scene.cpp) | 单人实战和同机双人演示共用手绘场景与战斗会话。`shared_ui` 提供七个 `railui` 组件，可用于房间、选牌与奖励页面 | [组件用法与独立样例](src/app/ui/README.md) |
 | [战斗核心](src/core/battle.h) | 单人和本地双人回合、意图预告、团队战果、个人视图与事件过滤、能力请求执行与失败回滚 | [单场规则与回滚](tests/battle_tests.cpp) |
 | [角色与卡牌](src/content/README.md) | 工程师、研究员、7 种牌、两套初始牌组。`Loadout` 按实际牌效判断护车和施毒，可独立生成效果请求 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
+| [本地战斗会话](src/app/battle_session.h) | `BattleHost` 组装单人或双人战斗，按玩家分发个人战况。支持工程师维修、三种遗物及调用方传入的跨战生命和牌组。研究员的毒素催化仍未进牌池 | [会话示例](tests/session_demo.cpp) · [角色与遗物联调](tests/content_battle_tests.cpp) |
 | [冒险与敌人](src/adventure/README.md) | 掠夺者按车况选招，双人战斗中优先攻击生命最低的玩家，同血按开局顺序取首位 | [单人及双人掠夺者测试](tests/adventure_tests.cpp) |
 
-**待联调**　核心已能执行 `PlayerAbility` 返回的计划。正式游戏仍需将 `Loadout` 接到该接口，并在开局时绑定角色和装备，见[内容接入约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7919111117)。完整章节、联机传输和双人战斗界面仍需接入。分工见 [AGENTS.md](AGENTS.md)。
+**双人联机**　构建游戏后运行 [scripts/lan.cmd](scripts/lan.cmd) 或 `CoopDeckbuilder.exe --lan`。本机可用 `scripts\lan.cmd --pair` 打开两个窗口，分别创建和加入房间。房间、选角和战斗已通过 TCP 接通，双设备验收见 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15)。完整单人章节仍待接入。分工见 [AGENTS.md](AGENTS.md)。
 
 **主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。
-
-**分支进度**　[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 使用模拟战斗验证房间与通信，尚未合入 `main`。
 
 ## 从干净仓库运行
 
 在 Windows 的仓库根目录打开 PowerShell。建议使用简短的本地英文路径。已验证 VS 2026、MSVC v145、Windows SDK 10.0.26100.0、CMake/CTest 4.3.1、Win32（x86）Release。需要 VS 的「使用 C++ 的桌面开发」、x86/x64 工具、Windows SDK 和 CMake 工具。脚本用 vswhere 查找 VS，优先选其自带的 CMake，找不到时查 PATH。无需改系统环境变量或运行引擎的 Python 脚本。
 
-**只跑测试**可以跳过引擎。脚本会配置独立的 `build/tests`，设置 `BUILD_GAME=OFF`，构建并运行 CTest。
+**只跑测试**可以跳过引擎。脚本会配置独立的 `build/tests`，设置 `BUILD_GAME=OFF`，构建并运行 CTest。 构建后运行 `.\build\tests\Release\session_demo.exe`，可验证过期重选、回房重开和跨战配置。`content.integration.*` 和 `session.*` 已覆盖真实角色与遗物，游戏窗口仍待联调。
 
 ```powershell
 .\scripts\build.ps1 -TestsOnly
 ```
 
-主干共注册 38 项 CTest，含工具链 1 项、战斗 19 项、内容 11 项、冒险 7 项。图形界面另行实测。
+本次复验共 58 项 CTest 通过，含工具链 1 项、战斗 19 项、内容 15 项、冒险 7 项、会话 11 项、网络 5 项。图形界面另行实测。
 
-**双人房间**　测试构建后可在两个终端通过 TCP 进行双人战斗，见[联调步骤](docs/NETWORK.md)。
+**双人房间**　运行 `CoopDeckbuilder.exe --lan` 建房或输入房主 IPv4 加入。详见[图形与控制台联调步骤](docs/NETWORK.md)。
 
-**能力执行测试**　`battle.ability_timing`、`battle.ability_team`、`battle.ability_stop` 和 `battle.ability_rollback` 用测试替身验证触发顺序、双人叠加与隐私、终局停止和失败重试。实际角色与遗物还需在内容接入后联调。
+**能力执行测试**　`battle.ability_timing`、`battle.ability_team`、`battle.ability_stop` 和 `battle.ability_rollback` 用测试替身验证触发顺序、双人叠加与隐私、终局停止和失败重试。真实角色与遗物另有 `content.integration.*` 和 `session.*` 联调测试。
 
-**本地双人核心**　测试构建后运行 `.\build\tests\Release\battle_tests.exe coop`，在同一进程中验证两人交替操作和共同结算。另有 `coop_privacy`、`coop_outcomes`、`coop_rollback` 分别覆盖个人视图、团队胜负和失败回滚。见[双人接口与示例](docs/INTERFACES.md#本地双人联调)。正式游戏窗口仍为单人，双机联调待完成。
+**本地双人核心**　测试构建后运行 `.\build\tests\Release\battle_tests.exe coop`，在同一进程中验证两人交替操作和共同结算。另有 `coop_privacy`、`coop_outcomes`、`coop_rollback` 分别覆盖个人视图、团队胜负和失败回滚。见[双人接口与示例](docs/INTERFACES.md#本地双人联调)。同机双人窗口入口为 `CoopDeckbuilder.exe --coop-demo`，可逐个视角检查操作和状态。
 
 想看一场战斗如何改变下一轮预告，可对照 `adventure.engineer` 和 `adventure.researcher`。首轮只打「掩护射击」，车剩 8 耐久，第二轮敌人攻击玩家 9 点。改用「腐蚀弹」，车剩 2 耐久，下一击追打列车 4 点。`battle.scenario` 使用固定牌序和固定意图，单独验证中毒致死时取消攻击。
 

@@ -1,5 +1,22 @@
 #pragma once
-#include "cocos2d.h"
-#include <cstdint>
+#include "app/battle_session.h"
+#include "app/ui/train_stage.h"
 
-cocos2d::Scene* createBattleScene(std::uint32_t seed);
+struct LocalBattleOptions {
+    std::uint32_t seed = 2026;
+    battle::Id roleId = 1;
+    bool coopDemo = false;
+    bool demoRelics = false;
+};
+
+cocos2d::Scene* createBattleScene(const LocalBattleOptions& options);
+
+// The room owns transport. Call the scene on the Cocos thread while it is alive.
+class SessionBattleScene : public railui::TrainStage {
+public:
+    virtual bool enter(battle::Id confirmedBattle, const app::Update& opening) = 0;
+    virtual bool receive(const app::Update& update) = 0;
+};
+
+SessionBattleScene* createSessionBattleScene(battle::Id local, app::BattleSession::Send send,
+                                             std::function<void()> returnToRoom);
