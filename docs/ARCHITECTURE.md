@@ -23,8 +23,8 @@
 | 核心 | `Battle` 支持一或两名玩家共享列车与敌人，按玩家提供战况和事件，执行能力请求并在失败时回滚 | 支持研究员催化牌的出牌前校验和结算 |
 | 内容 | [两名角色和七种牌](../src/content/README.md)，[角色与三件遗物](../src/content/ABILITIES.md) 通过[内容适配器](../src/content/battle_adapter.h)接入本地战斗会话 | 研究员专属催化牌待接入 |
 | 敌人与冒险 | 可选固定意图表或动态策略，[掠夺者](../src/adventure/README.md) 按列车耐久选招，攻击玩家时选生命最低者，同血按开局顺序取首位。首版双人联调用不同角色 | 其余敌人、首领、分支、战后奖励和跨战进度 |
-| 应用与界面 | [本地会话](../src/app/battle_session.h)支持开战、分发个人战况和重开。[主干游戏窗口](../src/app/battle_scene.cpp)仍直接调用 `Battle` | 将公共界面接入会话，串联冒险流程 |
-| 联机 | [#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 在独立分支通过同机 TCP 双进程验证房间和真实战斗 | [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15) 跟进房间与战斗界面的对接及双机联调 |
+| 应用与界面 | [本地会话](../src/app/battle_session.h)支持开战、分发个人战况和重开。[主干战斗界面](../src/app/battle_scene.cpp)已通过 `BattleSession` 支持单人与同机双人演示，使用机械仪表台和扇形手牌 | 串联单人冒险流程，联调正式房间 |
+| 联机 | [#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 在独立分支接入图形房间与 TCP 战斗。作者已验证同机双进程从建房打到结算与重开 | [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15) 跟进图形联机的独立复验与双机联调 |
 
 **依赖方向**　应用层组装各模块。核心声明结算所需的数据和行为接口，内容与冒险模块提供实现。界面和网络层提交请求、读取结果。读取 JSON、加载图片、收发网络消息都在核心外完成。
 

@@ -22,8 +22,6 @@
 
 **主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。
 
-**分支进度**　[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 已用同机 TCP 双进程验证真实战斗，[#28](https://github.com/glcj2726-wq/coop-deckbuilder/pull/28) 已在游戏窗口验证同机双人演示。两者均未合入 `main`。正式房间接入和双机验收见 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15)。
-
 ## 从干净仓库运行
 
 在 Windows 的仓库根目录打开 PowerShell。建议使用简短的本地英文路径。已验证 VS 2026、MSVC v145、Windows SDK 10.0.26100.0、CMake/CTest 4.3.1、Win32（x86）Release。需要 VS 的「使用 C++ 的桌面开发」、x86/x64 工具、Windows SDK 和 CMake 工具。脚本用 vswhere 查找 VS，优先选其自带的 CMake，找不到时查 PATH。无需改系统环境变量或运行引擎的 Python 脚本。
