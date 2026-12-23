@@ -2,13 +2,26 @@
 
 《程序设计范式》选题三 · 联机卡组构筑冒险。玩家用卡牌保护列车，单人完成一章冒险，双人在局域网合作迎敌。
 
-[架构与协作设计 V2（讨论稿）](docs/ARCHITECTURE.md) · 查看类图、暂定分工、模块接口和验收清单。新增接口仍在讨论，当前实现以源码为准。
+[分工与协作](AGENTS.md) · [现有接口与联调约定](docs/INTERFACES.md) · [架构图和验收清单](docs/ARCHITECTURE.md) · [整体玩法讨论](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13)
 
-## 当前进度 · 单场战斗规则
+## 当前进度
 
-纯 C++17 库 [battle_core](src/core/battle.h) 已支持单人、单敌、一辆共享列车的规则推演。测试角色、五种牌和掠夺者的循环意图由[测试用例](tests/battle_tests.cpp)提供。每场使用一个 `Battle` 对象，调用 `start`、`view`、`play` 和 `endTurn`。拒绝操作只返回错误，成功操作返回快照和事件，只有导致终局的操作附带结果。
+目前 `CoopDeckbuilder` 直接进入工程师对掠夺者的单人战斗。点防御牌自动生效，点指向牌后再点掠夺者，再点原牌可取消。右上角可翻阅战斗日志，胜败后可重开同一种子。尚未接入角色能力、遗物、章节或联机。
 
-图形目标 `CoopDeckbuilder` 仍是 960 × 540 的深蓝色空窗口，尚未接入战斗。下方 v0.1 双战流程仍是计划。
+默认窗口为 960 × 540，洗牌种子为 2026。构建后可运行 `.\build\win32\Release\CoopDeckbuilder.exe --large --seed 42` 使用 1200 × 720 窗口并更换种子。同一构建中可用相同种子复现牌序。资源随构建复制到程序旁的 `Resources/train`，请保留[素材署名](assets/train/CREDITS.md)。独立的[展示样例](src/app/ui/README.md)仍可单独运行。
+
+| 模块 | 可用内容 | 复验入口 |
+| --- | --- | --- |
+| [战斗界面](src/app/battle_scene.cpp) | 单人实战已接入手绘场景。`shared_ui` 提供七个 `railui` 组件，可用于房间、选牌与奖励页面 | [组件用法与独立样例](src/app/ui/README.md) |
+| [战斗核心](src/core/battle.h) | 单人和本地双人回合、意图预告、团队战果、个人视图与事件过滤、能力请求执行与失败回滚 | [单场规则与回滚](tests/battle_tests.cpp) |
+| [角色与卡牌](src/content/README.md) | 工程师、研究员、7 种牌、两套初始牌组。`Loadout` 按实际牌效判断护车和施毒，可独立生成效果请求 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
+| [冒险与敌人](src/adventure/README.md) | 掠夺者按车况选招，双人战斗中优先攻击生命最低的玩家，同血按开局顺序取首位 | [单人及双人掠夺者测试](tests/adventure_tests.cpp) |
+
+**待联调**　核心已能执行 `PlayerAbility` 返回的计划。正式游戏仍需将 `Loadout` 接到该接口，并在开局时绑定角色和装备，见[内容接入约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7919111117)。完整章节、联机传输和双人战斗界面仍需接入。分工见 [AGENTS.md](AGENTS.md)。
+
+**主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。
+
+**分支进度**　[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 使用模拟战斗验证房间与通信，尚未合入 `main`。
 
 ## 从干净仓库运行
 
@@ -20,11 +33,17 @@
 .\scripts\build.ps1 -TestsOnly
 ```
 
-CTest 包含工具链检查和 11 组战斗测试。`battle.scenario` 固定前两手牌，第一轮护车后列车剩 8 点耐久，第二轮中毒击杀掠夺者并取消攻击，玩家剩 14 点生命。其余用例覆盖[玩家列表与 ID 校验](docs/INTERFACES.md)、预设牌序、牌实例、非法操作、洗牌、护盾、中毒、胜负和同种子重现。
+主干共注册 38 项 CTest，含工具链 1 项、战斗 19 项、内容 11 项、冒险 7 项。图形界面另行实测。
 
-**双人房间**可在 Windows 完成上述测试构建后运行，见[两个终端联调步骤](docs/NETWORK.md)。控制台使用模拟战斗，独立于图形窗口。
+**双人房间**　测试构建后可在两个终端通过 TCP 进行双人战斗，见[联调步骤](docs/NETWORK.md)。
 
-**运行空窗口**需要 [Cocos2d-x 4.0 官方完整发行包](https://digitalocean.cocos2d-x.org/Cocos2D-X/cocos2d-x-4.0.zip)（[官网入口](https://www.cocos.com/cocos2dx-download)）。GitHub 自动源码包缺少配套预编译库。脚本不会下载或安装任何东西。
+**能力执行测试**　`battle.ability_timing`、`battle.ability_team`、`battle.ability_stop` 和 `battle.ability_rollback` 用测试替身验证触发顺序、双人叠加与隐私、终局停止和失败重试。实际角色与遗物还需在内容接入后联调。
+
+**本地双人核心**　测试构建后运行 `.\build\tests\Release\battle_tests.exe coop`，在同一进程中验证两人交替操作和共同结算。另有 `coop_privacy`、`coop_outcomes`、`coop_rollback` 分别覆盖个人视图、团队胜负和失败回滚。见[双人接口与示例](docs/INTERFACES.md#本地双人联调)。正式游戏窗口仍为单人，双机联调待完成。
+
+想看一场战斗如何改变下一轮预告，可对照 `adventure.engineer` 和 `adventure.researcher`。首轮只打「掩护射击」，车剩 8 耐久，第二轮敌人攻击玩家 9 点。改用「腐蚀弹」，车剩 2 耐久，下一击追打列车 4 点。`battle.scenario` 使用固定牌序和固定意图，单独验证中毒致死时取消攻击。
+
+**运行游戏**需要 [Cocos2d-x 4.0 官方完整发行包](https://digitalocean.cocos2d-x.org/Cocos2D-X/cocos2d-x-4.0.zip)（[官网入口](https://www.cocos.com/cocos2dx-download)）。GitHub 自动源码包缺少配套预编译库。脚本不会下载或安装任何东西。
 
 1. 已有 `third_party/cocos2d-x` 时直接执行下方构建命令。脚本检查版本和关键文件后复用，发现残缺会停止，不会覆盖。
 2. 没有引擎时手动取得完整 ZIP。以下示例假设文件在下载目录，按实际位置调整。准备脚本校验团队已验证包的 SHA256，在 `.cache` 下解压检查后放到 `third_party/cocos2d-x`。
@@ -45,29 +64,13 @@ SHA256 为 `08cb55b7f3f545c4515f608b4576e99e8457d27e6d0b5b50ccbc01acc6f61b37`。
 
 ### 已知事项
 
-- Cocos2d-x 4.0 的空场景只清屏时曾在关闭窗口时偶发崩溃。当前用纯色背景层实际绘制，保留这个绘制步骤，修改后重复验证关闭。
+- Cocos2d-x 4.0 的空场景只清屏时曾在关闭窗口时偶发崩溃。当前场景实际绘制多层背景，修改后需验证关闭。
 - 引擎有旧版 CMake 兼容性提示及 C4834、C4819、C4172 警告。部分官方预编译库引用 LIBCMT，另一些引用 MSVCRT，链接仍报告 LNK4098。保留警告，后续增加资源和模块时继续检查运行库兼容性。
 
-## v0.1 计划 · 单人短程护送
+## 从单场战斗到课程演示
 
-LCJ 先用临时角色、测试牌和简单敌人串起固定两战。
-
-1. 第一战保护列车。战斗结束后，把剩余耐久带到中间站。
-2. 中间站二选一。修车可恢复耐久，选牌会把新牌加入下一战的牌组。
-3. 第二战沿用离站时的车况和牌组。获胜到站，途中失败也有结算，两种结果都能重开。
-
-这段临时流程可以整体替换。正式路线、奖励、敌人 AI、首领和章节由冒险模块接手。正式角色、卡牌、遗物和联机由对应成员开发。
-
-## 暂定分工 · 2026 年 12 月 18 日讨论
-
-| 成员 | 暂定职责 |
-| --- | --- |
-| LCJ | 公共工程、战斗核心、列车规则、临时护送流程、集成 |
-| 李俊辰 | 双人联机、房间、准备、指令传输和状态同步 |
-| 苏健宇 | 角色、卡牌、遗物、牌组与效果联动 |
-| 第四位同学（待确认） | 敌人和意图、首领、分支路线、奖励和整章冒险 |
-
-每个人负责自己模块的界面、测试和说明。接口边界见[接口草案](docs/INTERFACES.md)，协作约定见 [AGENTS.md](AGENTS.md)。
+- **单人护送**　选角、普通战、战后选牌、分支路线、首领战、结算与重开。跨战延续车况、牌组和遗物。固定两战与中间站可用于验证交接，正式章节由冒险模块提供。
+- **双人合作**　局域网建房、选角准备、共同完成一场阻击战。两人可以交替操作，全部结束后敌人才行动一次。房间模拟、真实双人核心和双机联调分别验收，见 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15)。
 
 ## 课程必做项摘要
 

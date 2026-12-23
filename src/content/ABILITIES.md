@@ -1,10 +1,10 @@
 # 角色与遗物接入指南
 
-苏健宇 · 对应 [Issue #7](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7)。角色数值与触发时点为联调提案。
+苏健宇 · [触发时点与职责约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7887450888) · [核心契约](../../docs/INTERFACES.md)
 
 ## 当前能用的部分
 
-链接 `game_content` 并包含 `content/abilities.h`。内容层读取事件与只读快照，返回零件数和有序请求。当前 Battle 尚未调用这些规则。下面的效果需要核心执行，界面只展示结果。保留原来的七张普通牌和两套十张初始牌组。
+链接 `game_content` 并包含 `content/abilities.h`。内容层读取事件与只读快照，返回零件数和有序请求。使用下方配置入口时 Battle 会执行这些请求。保留原来的七张普通牌和两套十张初始牌组。
 
 | 角色或遗物 | 触发 | 规则 |
 | --- | --- | --- |
@@ -12,9 +12,34 @@
 | 研究员 | 主动打出毒素催化 | 预留牌 ID 8，费用 1。消耗全部毒层，每层造成 2 点普通伤害，护盾可抵扣 |
 | 废旧装甲 1 | Started | 列车获得 6 盾 |
 | 毒液增幅器 2 | 自己的 Played | 一张含施毒效果的牌额外施毒 1 层，复合牌仅一次 |
-| 应急电池 3 | RoundEnded | 持有者有剩余能量时，记录下回合清盾后给列车加 3 盾。等待组长确认 |
+| 应急电池 3 | RoundEnded | 持有者有剩余能量时，记录奖励，下回合清盾后给列车加 3 盾 |
 
-## 核心对接
+## 在应用层绑定能力
+
+链接 game_content，包含 [content/battle_adapter.h](battle_adapter.h)。以下为双人独立遭遇示例，玩家 ID 与选角 ID 分开。单人时只传一名玩家。
+
+```cpp
+using content::Relic;
+battle::Setup setup;
+setup.battleId = 42;
+setup.players = {
+    content::makeStarter(7, 1, {Relic::Armor, Relic::Battery}),
+    content::makeStarter(3, 2, {Relic::Amplifier, Relic::Battery})
+};
+setup.train = {{battle::Kind::Train, 8}, 8};
+setup.maxTrainDurability = 12;
+setup.enemy = {{battle::Kind::Enemy, 9}, 28};
+setup.definitions = content::catalog().definitions;
+setup.intents = {{setup.train.actor, 10}};
+battle::Battle battleInstance;
+auto reply = battleInstance.start(setup);
+```
+
+房间角色 1 为工程师、2 为研究员。未选角色、未知角色或同一玩家重复装备应在应用层拦截，否则配置入口会抛出 std::invalid_argument。不同玩家可携带同款遗物。示例装备仅用于演示。
+
+后续关卡先恢复保存的生命和牌组，再调用 `content::bindAbilities(player, roleId, equipment)`，避免用初始数据覆盖进度。工厂按值持有配置，每次开战创建独立适配器。只调用旧的 catalog().starter 不启用能力。适配器将核心快照和实际牌效交给 Loadout，保留请求顺序和遗物来源。核心执行状态修改及回滚。
+
+## 单独调用内容规则
 
 ```cpp
 using namespace content;
@@ -23,15 +48,19 @@ Context snapshot{{battle::Kind::Player, 7}, {battle::Kind::Train, 8},
                  {battle::Kind::Enemy, 9}, 2, 10, 12, 1};
 battle::Event played{1, battle::EventType::Played, snapshot.owner, snapshot.enemy,
                      0, 0, battle::Card{6, 17}};
+snapshot.playedEffects = {{battle::EffectType::Shield, battle::Recipient::Train, 6},
+                          {battle::EffectType::Damage, battle::Recipient::SelectedEnemy, 6}};
 const auto plan = loadout.onEvent(snapshot, played);
 // 第三个零件自动消耗。列车 10/12，故 nextParts 为 0，Repair 请求量为 2。
 ```
 
+### 后续联调要求
+
 - 每场每名玩家创建一个 Loadout，按装备顺序传入不同遗物。首版同一遗物不可重复装备。核心保存零件和延迟护盾，以固定玩家顺序分发事件，先角色后遗物。每个事件每人分发一次，重播 UI 不再触发。规则无副作用，调用方负责去重和回滚。
-- 使用事件发生时的 Context。尤其要在回合结束、新回合恢复能量前读取剩余能量。回合结束返回的最终 View 已经进入下一回合。不能从最终快照反推。
+- 使用事件发生时的 Context。Played 时传入本次实际执行的 playedEffects，其他事件留空。升级牌和临时牌不回查全局牌库，同一张牌重复护车或施毒分别只计一次。尤其要在回合结束、新回合恢复能量前读取剩余能量。回合结束返回的最终 View 已经进入下一回合。不能从最终快照反推。
 - 核心在事务内写回 nextParts，依次执行 requests，每项后检查终局。衍生效果不重新发送 Played。非法出牌没有事件，致胜只发 PlayAccepted 而无 Played，因此不叠加能力。
 - 催化需要核心先验证回合、牌实例归属、费用和目标，再调用 loadout.catalyst(enemy)。空结果拒绝且不扣费、不移牌。有效时原子清毒并按消耗前层数结算普通伤害。例：6 层毒、4 盾，伤害 12，抵扣后扣 8 血。新施加的毒仍在回合结束正常结算。核心支持前不把 8 号牌加入奖励或开局，建议先作为研究员专属奖励试用。
-- 接入仍需核心提供列车耐久上限、玩家角色与装备、本场零件计数、触发时点和特殊效果执行接口。类型名仅限 content 内部，公共接口由组长协调。
+- 内容层将 `Plan` 转成 `battle::AbilityPlan`。当前核心请求类型仅覆盖加车盾、施毒、维修和延迟加盾。`Detonate` 仍属特殊牌提案，不能映射成普通施毒请求。
 
 ## UI 和冒险
 
@@ -41,4 +70,4 @@ rewardPool 返回当前角色初始牌种去重后的候选 ID，工程师 1–6
 
 ## Windows 复验
 
-仓库根目录运行 `./scripts/build.ps1 -TestsOnly`。新增六组测试覆盖零件和耐久上限、引爆准入与预览、三遗物同装备、致胜牌、空装备和零能量、角色展示和奖励。equipment 和 finisher 使用 Battle 的真实事件验证追加请求。未模拟核心回写、UI 和联机。
+仓库根目录运行 `./scripts/build.ps1 -TestsOnly`。七组能力测试覆盖零件和耐久上限、引爆准入与预览、三遗物同装备、致胜牌、空装备和零能量、角色展示和奖励。equipment 和 finisher 使用 Battle 的真实事件验证追加请求。另有 [四组联调测试](../../tests/content_battle_tests.cpp) 使用真实 Battle 与 Loadout 检查绑定、维修与遗物来源、队友隔离及双人电池 0/3/6 点护盾。未覆盖 UI 和局域网传输。

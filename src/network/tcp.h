@@ -22,7 +22,7 @@ namespace net
         bool connected() const;
         void disconnect();
 
-        // One printable ASCII message (1..512 bytes), without the LF terminator.
+        // One printable ASCII message (1..16384 bytes), without the LF terminator.
         void sendLine(const std::string &line);
         bool pollLine(std::string &line);
 

@@ -1,7 +1,20 @@
-#include "cocos2d.h"
+#include "battle_scene.h"
+#include <sstream>
 
 namespace {
 class Application final : public cocos2d::Application {
+public:
+    explicit Application(const std::wstring& args) {
+        std::wistringstream input(args);
+        std::wstring arg;
+        while (input >> arg) {
+            if (arg == L"--large") large_ = true;
+            if (arg == L"--seed") input >> seed_;
+        }
+    }
+private:
+    bool large_ = false;
+    std::uint32_t seed_ = 2026;
     void initGLContextAttrs() override {
         GLContextAttrs attrs{8, 8, 8, 8, 24, 8, 0};
         cocos2d::GLView::setGLContextAttrs(attrs);
@@ -10,16 +23,15 @@ class Application final : public cocos2d::Application {
     bool applicationDidFinishLaunching() override {
         auto* director = cocos2d::Director::getInstance();
         auto* view = cocos2d::GLViewImpl::createWithRect(
-            "Coop Deckbuilder", cocos2d::Rect(0, 0, 960, 540));
+            "Coop Deckbuilder", large_ ? cocos2d::Rect(0, 0, 1200, 720) : cocos2d::Rect(0, 0, 960, 540));
         if (!view) {
             return false;
         }
         director->setOpenGLView(view);
         director->setDisplayStats(false);
-        auto* scene = cocos2d::Scene::create();
-        // Cocos2d-x 4.0 GL may release an uninitialized vertex buffer on
-        // shutdown if nothing was drawn. Keep a real, solid background draw.
-        scene->addChild(cocos2d::LayerColor::create(cocos2d::Color4B(20, 33, 46, 255)));
+        view->setDesignResolutionSize(960, 540, ResolutionPolicy::SHOW_ALL);
+        auto* scene = createBattleScene(seed_);
+        if (!scene) return false;
         director->runWithScene(scene);
         return true;
     }
@@ -34,7 +46,7 @@ class Application final : public cocos2d::Application {
 };
 }  // namespace
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    Application app;
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
+    Application app(args);
     return app.run();
 }

@@ -11,7 +11,29 @@ target_compile_features(battle_core PUBLIC cxx_std_17)
 add_subdirectory(src/content)
 add_subdirectory(src/network)
 
+add_library(game_adventure STATIC src/adventure/raider_behavior.cpp src/adventure/raider_behavior.h)
+target_link_libraries(game_adventure PUBLIC battle_core)
+
+add_library(battle_session STATIC src/app/battle_session.cpp src/app/battle_session.h)
+target_link_libraries(battle_session PUBLIC game_adventure game_content)
+
 if(BUILD_TESTING)
+    add_executable(session_demo tests/session_demo.cpp)
+    target_link_libraries(session_demo PRIVATE battle_session)
+    add_test(NAME session.demo COMMAND session_demo)
+
+    add_executable(session_tests tests/session_tests.cpp)
+    target_link_libraries(session_tests PRIVATE battle_session)
+    foreach(case IN ITEMS start order targeting repair delivery rematch finish_race loadouts carry retry)
+        add_test(NAME session.${case} COMMAND session_tests ${case})
+    endforeach()
+
+    add_executable(adventure_tests tests/adventure_tests.cpp)
+    target_link_libraries(adventure_tests PRIVATE game_adventure game_content)
+    foreach(case IN ITEMS threshold engineer researcher poison_cancel raider_setup coop_targets coop_repair)
+        add_test(NAME adventure.${case} COMMAND adventure_tests ${case})
+    endforeach()
+
     add_executable(content_tests tests/content_tests.cpp)
     target_link_libraries(content_tests PRIVATE game_content)
     foreach(case IN ITEMS engineer researcher invalid_id)
@@ -24,7 +46,8 @@ if(BUILD_TESTING)
     add_executable(battle_tests tests/battle_tests.cpp)
     target_link_libraries(battle_tests PRIVATE battle_core)
     foreach(case IN ITEMS scenario setup instances rejection piles shields lethal replay
-                          roster player_id invalid_player)
+                          roster player_id invalid_player coop coop_privacy coop_outcomes coop_rollback
+                          ability_timing ability_team ability_stop ability_rollback)
         add_test(NAME battle.${case} COMMAND battle_tests ${case})
     endforeach()
 endif()
@@ -42,8 +65,34 @@ if(BUILD_GAME)
     include(CocosBuildSet)
     add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
 
-    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp)
+    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp src/app/battle_scene.cpp)
     target_compile_features(CoopDeckbuilder PRIVATE cxx_std_17)
-    target_link_libraries(CoopDeckbuilder PRIVATE cocos2d)
+    target_link_libraries(CoopDeckbuilder PRIVATE shared_ui game_content game_adventure)
     cocos_copy_target_dll(CoopDeckbuilder)
+
+    add_library(shared_ui STATIC src/app/ui/train_stage.cpp src/app/ui/components.cpp src/app/ui/components.h)
+    target_compile_features(shared_ui PUBLIC cxx_std_17)
+    target_include_directories(shared_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(shared_ui PUBLIC cocos2d)
+    target_compile_options(shared_ui PRIVATE /utf-8)
+    target_compile_options(CoopDeckbuilder PRIVATE /utf-8)
+    # Both executables share the configuration's output directory.
+    add_custom_target(train_assets
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/train"
+            "$<TARGET_FILE_DIR:CoopDeckbuilder>/Resources/train"
+        VERBATIM)
+    add_dependencies(CoopDeckbuilder train_assets)
+    if(BUILD_TESTING)
+        add_executable(UiSample WIN32 tests/ui_sample.cpp)
+        target_link_libraries(UiSample PRIVATE shared_ui)
+        target_compile_options(UiSample PRIVATE /utf-8)
+        cocos_copy_target_dll(UiSample)
+
+        add_executable(TrainSample WIN32 tests/train_sample.cpp)
+        target_link_libraries(TrainSample PRIVATE shared_ui)
+        target_compile_options(TrainSample PRIVATE /utf-8)
+        cocos_copy_target_dll(TrainSample)
+        add_dependencies(TrainSample train_assets)
+    endif()
 endif()

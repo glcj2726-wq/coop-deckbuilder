@@ -5,6 +5,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 using namespace battle;
@@ -34,7 +35,9 @@ Setup example() {
 View ok(const Reply& reply) {
     CHECK(reply.error == Error::None && reply.state && !reply.events.empty());
     for (std::size_t i = 1; i < reply.events.size(); ++i) {
-        CHECK(reply.events[i].sequence == reply.events[i - 1].sequence + 1);
+        CHECK(reply.events[i].sequence > reply.events[i - 1].sequence);
+        if (reply.state->players.size() == 1)
+            CHECK(reply.events[i].sequence == reply.events[i - 1].sequence + 1);
     }
     CHECK((reply.state->phase == Phase::Finished) == reply.result.has_value());
     return *reply.state;
@@ -258,6 +261,9 @@ void instances() {
 }
 
 void sameState(const View& a, const View& b) {
+    CHECK(a.roleId == b.roleId && a.relicIds == b.relicIds);
+    CHECK(a.parts == b.parts && a.pendingTrainShield == b.pendingTrainShield);
+    CHECK(a.maxTrainDurability == b.maxTrainDurability);
     CHECK(a.battleId == b.battleId && a.round == b.round && a.version == b.version);
     CHECK(a.phase == b.phase && a.energy == b.energy && a.ended == b.ended);
     CHECK(a.drawCount == b.drawCount && a.discardCount == b.discardCount);
@@ -267,6 +273,13 @@ void sameState(const View& a, const View& b) {
         return x.actor == y.actor && x.health == y.health && x.shield == y.shield && x.poison == y.poison;
     };
     CHECK(sameUnit(a.player, b.player) && sameUnit(a.enemy, b.enemy) && sameUnit(a.train, b.train));
+    CHECK(a.players.size() == b.players.size());
+    for (std::size_t i = 0; i < a.players.size(); ++i) {
+        const auto& x = a.players[i];
+        const auto& y = b.players[i];
+        CHECK(sameUnit(x.unit, y.unit) && x.roleId == y.roleId && x.energy == y.energy);
+        CHECK(x.ended == y.ended && x.handCount == y.handCount);
+    }
     CHECK(hand(a) == hand(b));
     for (std::size_t i = 0; i < a.hand.size(); ++i) {
         CHECK(a.hand[i].card.instance == b.hand[i].card.instance);
@@ -275,7 +288,68 @@ void sameState(const View& a, const View& b) {
     }
 }
 
+struct InactiveAbility final : PlayerAbility {
+    int& live;
+    explicit InactiveAbility(int& count) : live(count) { ++live; }
+    ~InactiveAbility() override { --live; }
+    AbilityPlan onEvent(const AbilityContext& c, const Event&) const override {
+        return {c.parts, {}};
+    }
+};
+
+void abilityState() {
+    int live = 0;
+    Battle b;
+    auto s = example();
+    s.train.health = 8;
+    auto& pilot = s.players.front();
+    for (int limit : {-1, 0, 7}) {
+        s.maxTrainDurability = limit;
+        denied(b.start(s), Error::InvalidSetup);
+    }
+    s.maxTrainDurability = 12;
+    pilot.roleId = 0;
+    denied(b.start(s), Error::InvalidSetup);
+    pilot.roleId = 41;
+    pilot.relicIds = {3, 0};
+    denied(b.start(s), Error::InvalidSetup);
+    pilot.relicIds = {3, 1, 3};
+    denied(b.start(s), Error::InvalidSetup);
+    pilot.relicIds = {3, 1, 2};
+    pilot.makePlayerAbility = [] { return std::unique_ptr<PlayerAbility>{}; };
+    denied(b.start(s), Error::InvalidSetup);
+    CHECK(!b.view(me));
+
+    pilot.makePlayerAbility = [&] { return std::make_unique<InactiveAbility>(live); };
+    const auto opening = b.start(s);
+    const auto first = ok(opening);
+    CHECK(first.version == 1 && opening.events.front().sequence == 1 && live == 1);
+    CHECK(first.roleId == 41 && first.relicIds == pilot.relicIds);
+    CHECK(first.train.health == 8 && first.maxTrainDurability == 12);
+    CHECK(first.parts == 0 && first.pendingTrainShield == 0);
+    {
+        Battle other;
+        sameState(first, ok(other.start(s)));
+        CHECK(live == 2);
+        ok(other.play(me, first.hand[2].card.instance));
+        const auto next = ok(other.endTurn(me));
+        CHECK(next.train.health == 4 && next.maxTrainDurability == 12);
+        CHECK(next.parts == 0 && next.pendingTrainShield == 0);
+        sameState(first, b.view(me).value());
+    }
+    CHECK(live == 1);
+    pilot.roleId.reset();
+    pilot.relicIds.clear();
+    s.maxTrainDurability = 8;
+    auto copy = b.view(me).value();
+    copy.roleId = 99;
+    copy.relicIds.clear();
+    copy.parts = copy.pendingTrainShield = copy.maxTrainDurability = 99;
+    sameState(first, b.view(me).value());
+}
+
 void roster() {
+    abilityState();
     Battle b;
     auto s = example();
     s.players.clear();
@@ -284,7 +358,9 @@ void roster() {
     s = example();
     const PlayerSetup second{{{Kind::Player, 55}, 10}, {Guard}, std::nullopt};
     s.players.push_back(second);
+    s.players.push_back({{{Kind::Player, 56}, 10}, {Guard}, std::nullopt});
     denied(b.start(s), Error::InvalidSetup);
+    s.players.pop_back();
     s.players.back() = s.players.front();
     denied(b.start(s), Error::InvalidSetup);
 
@@ -295,6 +371,9 @@ void roster() {
     CHECK(!b.view(me));
     const auto start = b.start(example());
     CHECK(ok(start).version == 1 && start.events.front().sequence == 1);
+    CHECK(!start.state->roleId && start.state->relicIds.empty());
+    CHECK(start.state->parts == 0 && start.state->pendingTrainShield == 0);
+    CHECK(start.state->maxTrainDurability == start.state->train.health);
 }
 
 void playerId() {
@@ -378,17 +457,29 @@ void sameStep(const Reply& left, const Reply& right) {
         const auto& y = right.events[j];
         CHECK(x.sequence == y.sequence && x.type == y.type);
         CHECK(x.source == y.source && x.target == y.target && x.before == y.before && x.after == y.after);
+        CHECK(x.relicId == y.relicId);
         CHECK(x.card.has_value() == y.card.has_value());
         if (x.card) CHECK(x.card->instance == y.card->instance && x.card->definition == y.card->definition);
     }
 }
 
-void intentRollback() {
+void intentRollback(bool withAbility) {
+    int live = 0;
     auto fixed = example();
     fixed.players.front().deck = {Shot, Guard, Fortify, Gas};
     fixed.players.front().preset.reset();  // Shuffle on start and every subsequent round.
     fixed.intents = {{train, 1}};
+    if (withAbility) {
+        fixed.maxTrainDurability = 18;
+        fixed.players.front().roleId = 42;
+        fixed.players.front().relicIds = {2, 1};
+    }
     auto dynamic = fixed;
+    if (withAbility) {
+        dynamic.players.front().makePlayerAbility = [&] {
+            return std::make_unique<InactiveAbility>(live);
+        };
+    }
     dynamic.intents.clear();
     IntentProbe probe{{train, 1}};
     dynamic.makeEnemyBehavior = [&] { return std::make_unique<StubBehavior>(probe); };
@@ -398,7 +489,7 @@ void intentRollback() {
     for (const auto& intent : invalid) {
         probe.answer = intent;
         denied(b.start(dynamic), Error::InvalidIntent);
-        CHECK(!b.view(me));
+        CHECK(!b.view(me) && live == 0);
     }
     probe.answer = fixed.intents.front();
     const auto start = b.start(dynamic);
@@ -423,11 +514,13 @@ void intentRollback() {
         const auto retry = b.endTurn(me);
         sameStep(retry, control.endTurn(me));
         CHECK(count(retry, EventType::Shuffled) == 1);
+        CHECK(live == (withAbility ? 1 : 0));
     }
 }
 
 void rejection() {
-    intentRollback();
+    intentRollback(false);
+    intentRollback(true);
     Battle b;
     Battle control;
     auto s = example();
@@ -620,10 +713,390 @@ void replay() {
     }
 }
 
+constexpr Actor mate{Kind::Player, 3};
+constexpr Action other{me.battleId, mate.id};
+
+Setup duo() {
+    auto s = example();
+    s.players.front().roleId = 1;
+    s.players.push_back({{mate, 10}, {Cannon, Guard, Shot, Gas},
+                         std::vector<Id>{Cannon, Guard, Shot, Gas}, 2});
+    s.intents = {{mate, 6}, {train, 4}};
+    return s;
+}
+
+// Runnable B06 example: the higher ID was configured first.
+void coop() {
+    Battle b;
+    const auto start = b.start(duo());
+    const auto a = ok(start);
+    const auto partner = b.replyFor(other, a.version).value();
+    const auto p = ok(partner);
+    CHECK(a.players.size() == 2 && a.players[0].unit.actor == player);
+    CHECK(a.players[1].unit.actor == mate && a.players[1].roleId == 2);
+    CHECK(p.player.actor == mate && p.roleId == 2 && p.players[0].roleId == 1);
+    CHECK(a.drawCount == 4 && p.drawCount == 0 && a.energy == 3 && p.energy == 3);
+    CHECK(hand(a) == std::vector<Id>({Shot, Guard, Fortify, Gas}));
+    CHECK(hand(p) == std::vector<Id>({Cannon, Guard, Shot, Gas}));
+    for (const Reply* r : {&start, &partner}) {
+        CHECK(count(*r, EventType::Announced) == 1 && count(*r, EventType::Drew) == 4);
+        for (const auto& e : r->events) {
+            if (e.card) CHECK(e.type == EventType::Drew && e.target == r->state->player.actor);
+        }
+    }
+    CHECK(start.events.back().sequence == partner.events.back().sequence);
+    const auto waiting = b.endTurn(me);
+    CHECK(waiting.events.size() == 1 && waiting.events.front().type == EventType::Ended);
+    CHECK(ok(waiting).ended && waiting.state->hand.size() == 4 && !waiting.state->discardCount);
+    CHECK(waiting.state->hand.front().choices.empty());
+    denied(b.endTurn(me), Error::WrongPhase);
+    denied(b.play(me, a.hand.front().card.instance, enemy), Error::WrongPhase);
+    sameState(*waiting.state, b.view(me).value());
+    const auto guard = ok(b.play(other, p.hand[1].card.instance));
+    CHECK(guard.player.shield == 5 && guard.energy == 2 && guard.players[0].ended);
+    const auto spectator = b.view(me).value();
+    CHECK(spectator.energy == 3 && spectator.players[1].energy == 2);
+    CHECK(spectator.players[1].handCount == 3 && spectator.players[1].unit.shield == 5);
+    const auto end = b.endTurn(other);
+    const auto next = ok(end);
+    CHECK(next.round == 2 && next.player.health == 9 && next.player.shield == 0);
+    CHECK(next.intent->target == train && count(end, EventType::Announced) == 1);
+    CHECK(count(end, EventType::Health) == 1 && count(end, EventType::RoundEnded) == 1);
+    const auto first = b.replyFor(me, next.version).value();
+    CHECK(count(first, EventType::Discarded) == 4 && count(end, EventType::Discarded) == 3);
+    CHECK(!count(first, EventType::Shuffled) && count(end, EventType::Shuffled) == 1);
+    for (const Reply* r : {&first, &end}) {
+        CHECK(ok(*r).energy == 3 && !r->state->ended && r->state->hand.size() == 4);
+        CHECK(count(*r, EventType::Drew) == 4);
+        for (const auto& e : r->events)
+            if (e.card) CHECK(e.target == r->state->player.actor && e.card->instance);
+    }
+}
+
+void coopPrivacy() {
+    Battle b;
+    auto s = duo();
+    s.enemy.health = 17;
+    const auto a = ok(b.start(s));
+    const auto p = b.view(other).value();
+    const auto shot = a.hand[0].card;
+    const auto cannon = p.hand[0].card;
+    CHECK(!b.replyFor({43, mate.id}, a.version) && !b.replyFor({42, 88}, a.version));
+    denied(b.play({43, mate.id}, cannon.instance, enemy), Error::WrongBattle);
+    denied(b.endTurn({42, 88}), Error::WrongPlayer);
+    denied(b.play(me, cannon.instance, enemy), Error::NotInHand);
+    denied(b.play(other, shot.instance, enemy), Error::NotInHand);
+    denied(b.play(other, cannon.instance, mate), Error::InvalidTarget);
+    sameState(a, b.view(me).value());
+    sameState(p, b.view(other).value());
+    const auto hit = b.play(me, shot.instance, enemy);
+    checkAccepted(hit, player, shot, enemy);
+    CHECK(!b.replyFor(other, a.version));
+    auto visible = b.replyFor(other, hit.state->version).value();
+    checkAccepted(visible, player, {Shot, 0}, enemy);
+    CHECK(count(visible, EventType::Played) == 1 && !count(visible, EventType::Discarded));
+    for (const auto& e : visible.events) if (e.card) CHECK(!e.card->instance);
+    visible.state->hand.clear();
+    visible.events.clear();
+    CHECK(b.view(other)->hand.size() == 4 && !b.replyFor(other, hit.state->version)->events.empty());
+    ok(b.play(other, p.hand[1].card.instance));
+    ok(b.play(me, a.hand[2].card.instance));
+    const auto win = b.play(other, cannon.instance, enemy);
+    checkAccepted(win, mate, cannon, enemy);
+    const auto team = b.replyFor(me, win.state->version).value();
+    checkAccepted(team, mate, {Cannon, 0}, enemy);
+    CHECK(!count(team, EventType::Played) && count(team, EventType::Finished) == 1);
+    for (const auto& e : team.events) if (e.card) CHECK(!e.card->instance);
+    CHECK(team.result && win.result && team.result->outcome == Outcome::Victory);
+    CHECK(team.result->healthByPlayer == win.result->healthByPlayer);
+    denied(b.endTurn(me), Error::Finished);
+
+    Battle limited;
+    const auto original = ok(limited.start(duo()));
+    ok(limited.play(other, cannon.instance, enemy));
+    const auto spent = ok(limited.play(other, p.hand[1].card.instance));
+    CHECK(!spent.energy && spent.players[0].energy == original.energy);
+    const auto teammate = limited.view(me).value();
+    denied(limited.play(other, p.hand[2].card.instance, enemy), Error::InsufficientEnergy);
+    sameState(spent, limited.view(other).value());
+    sameState(teammate, limited.view(me).value());
+}
+
+void coopOutcomes() {
+    for (Actor target : {player, mate, train}) {
+        auto s = duo();
+        s.intents = {{target, 50}};
+        Battle b;
+        ok(b.start(s));
+        ok(b.endTurn(other));
+        const auto r = b.endTurn(me);
+        const auto result = r.result.value();
+        CHECK(result.outcome == (target == train ? Outcome::TrainLost : Outcome::PlayerLost));
+        CHECK(result.healthByPlayer.at(player.id) == (target == player ? 0 : 14));
+        CHECK(result.healthByPlayer.at(mate.id) == (target == mate ? 0 : 10));
+        CHECK(result.durability == (target == train ? 0 : 12));
+        const auto peer = b.replyFor(other, r.state->version).value();
+        CHECK(peer.result->healthByPlayer == result.healthByPlayer && peer.result->outcome == result.outcome);
+        denied(b.endTurn(other), Error::Finished);
+    }
+    Battle b;
+    auto s = duo();
+    s.enemy.health = 4;
+    const auto v = ok(b.start(s));
+    ok(b.play(me, v.hand.back().card.instance, enemy));
+    ok(b.endTurn(me));
+    const auto r = b.endTurn(other);
+    CHECK(r.result->outcome == Outcome::Victory && count(r, EventType::AttackCancelled) == 1);
+    CHECK(r.result->healthByPlayer.at(mate.id) == 10);
+}
+
+void coopRollback() {
+    auto s = duo();
+    Battle b, control;
+    s.players.back().preset->pop_back();
+    denied(b.start(s), Error::InvalidPreset);
+    s = duo();
+    s.players.back().deck.clear();
+    denied(b.start(s), Error::InvalidSetup);
+    s = duo();
+    s.intents = {{{Kind::Player, 77}, 1}};
+    denied(b.start(s), Error::InvalidSetup);
+    for (auto& config : s.players) {
+        config.preset.reset();
+        config.deck.resize(4);
+    }
+    IntentProbe probe{{mate, 1}};
+    s.intents.clear();
+    s.makeEnemyBehavior = [&] { return std::make_unique<StubBehavior>(probe); };
+    ok(b.start(s));
+    CHECK(probe.calls.size() == 1 && probe.calls[0].player.actor == player);
+    CHECK(probe.calls[0].players.size() == 2 && probe.calls[0].players[1].actor == mate);
+    const auto waiting = b.endTurn(other);
+    const auto before = b.view(me).value();
+    CHECK(probe.calls.size() == 1);
+    probe.answer = {{Kind::Enemy, mate.id}, 1};
+    denied(b.endTurn(me), Error::InvalidIntent);
+    sameState(before, b.view(me).value());
+    sameStep(waiting, b.replyFor(other, before.version).value());
+    probe.answer = {mate, 1};
+    ok(control.start(s));
+    ok(control.endTurn(other));
+    const auto retry = b.endTurn(me);
+    sameStep(retry, control.endTurn(me));
+    sameStep(b.replyFor(other, retry.state->version).value(),
+             control.replyFor(other, retry.state->version).value());
+}
+
+using Change = AbilityChange;
+using Hook = std::function<AbilityPlan(const AbilityContext&, const Event&)>;
+
+struct TestAbility final : PlayerAbility {
+    Hook hook;
+    explicit TestAbility(Hook fn) : hook(std::move(fn)) {}
+    AbilityPlan onEvent(const AbilityContext& c, const Event& e) const override {
+        return hook(c, e);
+    }
+};
+
+void attach(PlayerSetup& p, Hook hook) {
+    p.relicIds = {92, 11};
+    p.makePlayerAbility = [hook] { return std::make_unique<TestAbility>(hook); };
+}
+
+void abilityTiming() {
+    auto s = example();
+    s.train.health = 8;
+    s.maxTrainDurability = 12;
+    s.definitions[Shot].effects = {{EffectType::Shield, Recipient::Train, 2},
+                                   {EffectType::Poison, Recipient::SelectedEnemy, 3}};
+    std::vector<AbilityContext> calls;
+    attach(s.players[0], [&](const AbilityContext& c, const Event& e) {
+        calls.push_back(c);
+        AbilityPlan plan{c.parts, {}};
+        if (e.type == EventType::Started)
+            plan.requests = {{Change::TrainShield, train, 4, 92}};
+        if (e.type == EventType::Played)
+            plan = {c.parts + 1, {{Change::Repair, train, 20},
+                                  {Change::Poison, enemy, 1, 92},
+                                  {Change::TrainShield, train, 1, 11}}};
+        if (e.type == EventType::RoundEnded && c.energy)
+            plan.requests = {{Change::ShieldAfterReset, train, 3, 11}};
+        return plan;
+    });
+    Battle b;
+    const auto start = b.start(s);
+    const auto first = ok(start);
+    CHECK(calls.size() == 1 && calls[0].energy == 0 && calls[0].playedEffects.empty());
+    CHECK(start.events[1].type == EventType::Shield && first.train.shield == 4);
+    const auto id = first.hand.front().card.instance;
+    denied(b.play(me, id, train), Error::InvalidTarget);
+    CHECK(calls.size() == 1);
+    const auto play = b.play(me, id, enemy);
+    const auto after = ok(play);
+    CHECK(calls.size() == 2 && calls.back().train.shield == 6 && calls.back().enemy.poison == 3);
+    sameEffects(calls.back().playedEffects, first.hand.front().effects);
+    CHECK(after.parts == 1 && after.train.health == 12 && after.train.shield == 7);
+    CHECK(after.enemy.poison == 4 && count(play, EventType::Played) == 1);
+    const auto n = play.events.size();
+    CHECK(play.events[n-3].type == EventType::Health && !play.events[n-3].relicId);
+    CHECK(play.events[n-2].relicId == 92 && play.events[n-1].relicId == 11);
+    const auto end = b.endTurn(me);
+    const auto next = ok(end);
+    CHECK(calls.size() == 3 && calls.back().energy == 2 && calls.back().train.health == 9);
+    CHECK(calls.back().playedEffects.empty() && next.energy == 3 && next.enemy.health == 24);
+    CHECK(next.train.shield == 3 && !next.pendingTrainShield);
+    CHECK(count(end, EventType::PendingTrainShield) == 2);
+    CHECK(end.state->round == 2 && count(end, EventType::Played) == 0);
+    const auto cannon = next.hand.front().card.instance;
+    ok(b.play(me, cannon, enemy));
+    const auto spent = ok(b.play(me, next.hand[1].card.instance, enemy));
+    CHECK(!spent.energy && spent.train.health == 12 && spent.parts == 3);
+    const auto noGrant = b.endTurn(me);
+    CHECK(!ok(noGrant).train.shield && !count(noGrant, EventType::PendingTrainShield));
+    CHECK(calls.back().energy == 0);
+}
+
+void abilityTeam() {
+    auto s = duo();
+    s.intents = {{train, 1}};
+    std::vector<Actor> owners;
+    std::vector<int> energy;
+    std::vector<Id> instances;
+    for (auto& p : s.players) {
+        attach(p, [&](const AbilityContext& c, const Event& e) {
+            owners.push_back(c.owner.actor);
+            AbilityPlan plan{c.parts, {}};
+            if (e.type == EventType::Played) {
+                instances.push_back(e.card.value().instance);
+                if (e.source == c.owner.actor)
+                    plan = {1, {{Change::TrainShield, train, 2, 92}}};
+            }
+            if (e.type == EventType::RoundEnded) {
+                energy.push_back(c.energy);
+                plan.requests = {{Change::ShieldAfterReset, train, 2, 11}};
+            }
+            return plan;
+        });
+    }
+    Battle b;
+    const auto first = ok(b.start(s));
+    const auto play = b.play(me, first.hand.front().card.instance, enemy);
+    CHECK(ok(play).parts == 1 && play.events.back().relicId == 92);
+    CHECK(instances == std::vector<Id>({first.hand.front().card.instance, 0}));
+    const auto peer = b.replyFor(other, play.state->version).value();
+    CHECK(!ok(peer).parts && !count(peer, EventType::Parts));
+    for (const auto& e : peer.events) CHECK(!e.relicId && (!e.card || !e.card->instance));
+    ok(b.endTurn(other));
+    CHECK(owners.size() == 4 && energy.empty());
+    const auto end = b.endTurn(me);
+    const auto v = ok(end);
+    CHECK(owners == std::vector<Actor>({player, mate, player, mate, player, mate}));
+    CHECK(energy == std::vector<int>({2, 3}));
+    CHECK(v.train.health == 12 && v.train.shield == 4 && !v.pendingTrainShield);
+    const auto partner = b.replyFor(other, v.version).value();
+    for (const auto* reply : {&end, &partner}) {
+        CHECK(count(*reply, EventType::PendingTrainShield) == 2);
+        std::vector<int> shields;
+        for (const auto& e : reply->events) {
+            if (e.type == EventType::Shield) shields.push_back(e.after);
+            if (e.type == EventType::PendingTrainShield || e.relicId)
+                CHECK(e.source == reply->state->player.actor);
+        }
+        CHECK(shields == std::vector<int>({1, 0, 2, 4}));
+    }
+}
+
+void abilityStop() {
+    for (int mode : {0, 1, 2}) {
+        auto s = example();
+        s.enemy.health = 4;
+        int plays = 0, rounds = 0;
+        attach(s.players.front(), [&](const AbilityContext& c, const Event& e) {
+            if (e.type == EventType::Played) ++plays;
+            if (e.type == EventType::RoundEnded) ++rounds;
+            return AbilityPlan{c.parts, {}};
+        });
+        if (mode == 2) s.intents = {{player, 14}};
+        Battle b;
+        const auto v = ok(b.start(s));
+        if (mode == 1) ok(b.play(me, v.hand[3].card.instance, enemy));
+        const auto last = mode == 0 ? b.play(me, v.hand[0].card.instance, enemy) : b.endTurn(me);
+        CHECK(ok(last).phase == Phase::Finished && plays == (mode == 1 ? 1 : 0) && !rounds);
+        CHECK(count(last, EventType::Finished) == 1);
+    }
+}
+
+void abilityRollback() {
+    auto s = duo();
+    for (auto& p : s.players) {
+        p.deck.resize(4);
+        p.preset = p.deck;
+    }
+    IntentProbe probe{{mate, 6}};
+    s.intents.clear();
+    s.makeEnemyBehavior = [&] { return std::make_unique<StubBehavior>(probe); };
+    EventType failAt = EventType::Started;
+    AbilityPlan bad{};
+    for (auto& p : s.players) {
+        attach(p, [&](const AbilityContext& c, const Event& e) {
+            if (c.owner.actor == mate && e.type == failAt) return bad;
+            if (e.type == EventType::RoundEnded)
+                return AbilityPlan{c.parts, {{Change::ShieldAfterReset, train, 2, 11}}};
+            return AbilityPlan{c.parts + 1, {{Change::TrainShield, train, 1}}};
+        });
+    }
+    Battle b, control;
+    for (const AbilityPlan& invalid : std::vector<AbilityPlan>{
+             {-1, {}}, {0, {{Change::TrainShield, train, 0}}},
+             {0, {{Change::Repair, {Kind::Train, 44}, 2}}},
+             {0, {{Change::Poison, train, 1}}}, {0, {{Change::ShieldAfterReset, train, 1}}},
+             {0, {{Change::TrainShield, train, 1, 5}}},
+             {0, {{Change::TrainShield, train, 1, 92}, {Change::Repair, train, 1}}},
+             {0, {{Change::TrainShield, train, 1, 11}, {Change::Repair, train, 1, 92}}}}) {
+        bad = invalid;
+        denied(b.start(s), Error::InvalidAbilityPlan);
+        CHECK(!b.view(me) && !b.view(other));
+    }
+    failAt = EventType::Played;
+    const auto start = b.start(s);
+    sameStep(start, control.start(s));
+    const auto before = b.replyFor(other, start.state->version).value();
+    const auto id = start.state->hand.front().card.instance;
+    denied(b.play(me, id, enemy), Error::InvalidAbilityPlan);
+    sameStep(start, b.replyFor(me, start.state->version).value());
+    sameStep(before, b.replyFor(other, start.state->version).value());
+    failAt = EventType::RoundEnded;
+    sameStep(b.play(me, id, enemy), control.play(me, id, enemy));
+    const auto wait = b.endTurn(other);
+    sameStep(wait, control.endTurn(other));
+    const auto v = wait.state->version;
+    const auto first = b.replyFor(me, v).value();
+    denied(b.endTurn(me), Error::InvalidAbilityPlan);
+    sameStep(first, b.replyFor(me, v).value());
+    sameStep(wait, b.replyFor(other, v).value());
+    // Fail even later: deferred grants, reshuffles and both draws have already run.
+    failAt = EventType::Finished;
+    probe.answer = {enemy, 1};
+    denied(b.endTurn(me), Error::InvalidIntent);
+    CHECK(probe.calls.back().train.shield == 4);
+    sameStep(first, b.replyFor(me, v).value());
+    sameStep(wait, b.replyFor(other, v).value());
+    probe.answer = {mate, 6};
+    const auto retry = b.endTurn(me);
+    CHECK(retry.state.value().train.shield == 4);
+    sameStep(retry, control.endTurn(me));
+    sameStep(b.replyFor(other, retry.state->version).value(),
+             control.replyFor(other, retry.state->version).value());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const std::map<std::string, void(*)()> cases{
+        {"ability_timing", abilityTiming}, {"ability_team", abilityTeam},
+        {"ability_stop", abilityStop}, {"ability_rollback", abilityRollback},
+        {"coop", coop}, {"coop_privacy", coopPrivacy}, {"coop_outcomes", coopOutcomes},
+        {"coop_rollback", coopRollback},
         {"scenario", scenario}, {"setup", setup}, {"instances", instances}, {"rejection", rejection},
         {"roster", roster}, {"player_id", playerId}, {"invalid_player", invalidPlayer},
         {"piles", piles}, {"shields", shields}, {"lethal", lethal}, {"replay", replay}};

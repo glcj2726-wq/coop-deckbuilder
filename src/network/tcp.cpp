@@ -7,7 +7,7 @@
 
 namespace
 {
-    constexpr std::size_t maxLine = 512;
+    constexpr std::size_t maxLine = 16384;
     constexpr std::size_t maxQueue = 64 * 1024;
 
     void check(int result, const char *operation)

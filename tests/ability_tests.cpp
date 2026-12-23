@@ -10,7 +10,7 @@ using namespace battle;
 
 namespace {
 constexpr Actor player{Kind::Player, 7}, train{Kind::Train, 8}, enemy{Kind::Enemy, 9};
-constexpr Context initial{player, train, enemy, 0, 8, 12, 3};
+const Context initial{player, train, enemy, 0, 8, 12, 3};
 const std::vector<Relic> all{Relic::Battery, Relic::Armor, Relic::Amplifier};
 
 void single(const Plan& p, Change change, Actor target, int amount, std::optional<Relic> relic) {
@@ -22,6 +22,7 @@ void single(const Plan& p, Change change, Actor target, int amount, std::optiona
 void parts() {
     Loadout kit(Role::Engineer, all);
     Context s = initial;
+    s.playedEffects = {{EffectType::Shield, Recipient::Train, 6}};
     Event played{1, EventType::Played, player, train, 0, 0, Card{4, 1}};
     for (int i = 1; i <= 2; ++i) {
         played.card->instance = i;
@@ -30,6 +31,7 @@ void parts() {
         s.parts = p.nextParts;
     }
     played.card = Card{6, 3};
+    s.playedEffects.push_back({EffectType::Damage, Recipient::SelectedEnemy, 6});
     played.target = enemy; // Compound card selects an enemy but also protects the train.
     auto p = kit.onEvent(s, played);
     CHECK(p.nextParts == 0);
@@ -43,6 +45,7 @@ void parts() {
     CHECK(kit.onEvent(s, played).nextParts == 2);
     played.source = player;
     played.card = Card{3, 4};
+    s.playedEffects = {{EffectType::Shield, Recipient::Self, 5}};
     CHECK(kit.onEvent(s, played).nextParts == 2);
     CHECK(kit.onEvent(s, Event{1, EventType::Started}).nextParts == 0);
 }
@@ -76,6 +79,7 @@ void battleEvents(int hp) {
     int armor = 0, poison = 0, battery = 0;
     auto consume = [&](const Reply& reply, Context s) {
         for (const auto& e : reply.events) {
+            s.playedEffects = e.type == EventType::Played ? open.state->hand.front().effects : std::vector<Effect>{};
             const auto p = kit.onEvent(s, e);
             if (e.type == EventType::Started) {
                 single(p, Change::TrainShield, train, 6, Relic::Armor);
@@ -105,6 +109,44 @@ void battleEvents(int hp) {
         CHECK(snapshot.energy == 1 && poison == 1);
         consume(b.endTurn({42, 7}), snapshot);
         CHECK(battery == 1);
+    }
+}
+
+void actualEffects() {
+    Loadout kit(Role::Engineer, all);
+    Context s = initial;
+    const Effect protect{EffectType::Shield, Recipient::Train, 2};
+    const Effect poison{EffectType::Poison, Recipient::SelectedEnemy, 1};
+    Event played{1, EventType::Played, player, enemy, 0, 0, Card{1, 1}};
+    // Upgraded shot and an unknown temporary card both get the actual effects.
+    s.playedEffects = {protect, poison, protect, poison};
+    for (Id id : {1u, 999u}) {
+        played.card->definition = id;
+        auto p = kit.onEvent(s, played);
+        CHECK(p.nextParts == 1);
+        single(p, Change::Poison, enemy, 1, Relic::Amplifier);
+    }
+    s.parts = 2;
+    auto p = kit.onEvent(s, played);
+    CHECK(p.nextParts == 0 && p.requests.size() == 2);
+    CHECK(p.requests[0].change == Change::Repair && p.requests[1].change == Change::Poison);
+    s.durability = 0;
+    p = kit.onEvent(s, played);
+    CHECK(p.nextParts == 2 && p.requests.empty());
+    s.durability = 8;
+    played.source.id++;
+    p = kit.onEvent(s, played);
+    CHECK(p.nextParts == 2 && p.requests.empty());
+    played.source = player;
+    played.type = EventType::Shield;
+    p = kit.onEvent(s, played);
+    CHECK(p.nextParts == 2 && p.requests.empty());
+    played.type = EventType::Played;
+    s.playedEffects.clear();
+    for (Id id : {4u, 5u}) {
+        played.card->definition = id;
+        p = kit.onEvent(s, played);
+        CHECK(p.nextParts == 2 && p.requests.empty());
     }
 }
 
@@ -142,6 +184,7 @@ int main(int argc, char** argv) {
         else if (test == "equipment") battleEvents(28);
         else if (test == "finisher") battleEvents(6);
         else if (test == "boundaries") boundaries();
+        else if (test == "actual_effects") actualEffects();
         else if (test == "labels") labels();
         else throw std::invalid_argument(test);
     } catch (const std::exception& e) {
