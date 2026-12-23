@@ -152,7 +152,7 @@ auto reply = fight.start(setup);
 
 链接 `battle_session`，包含 [app/battle_session.h](../src/app/battle_session.h)。在仓库根目录执行 `.\scripts\build.ps1 -TestsOnly`，再运行 `.\build\tests\Release\session_demo.exe`。见[内存队列示例](../tests/session_demo.cpp)和[验收测试](../tests/session_tests.cpp)。
 
-1. 单机或房主创建一个 `BattleHost`，同一房间重开时复用它。各端分别创建 `BattleSession(localId, send, notify)`。在游戏主线程串行处理，发送与分发回调只入队，不重入房主。客机不创建战斗核心。
+1. 单机或房主创建一个 `BattleHost`，同一房间重开时复用它。每名本地玩家只用一个 `BattleSession(localId, send, notify)` 管理请求编号、待确认操作和个人视图。转发已有 `Request` 时保留场次、请求号和预期版本。若再调用另一会话的 `play` 或 `endTurn`，回房重开后两边的请求号可能不同，界面会拒收回执。在游戏主线程串行处理，发送与分发回调只入队，不重入房主。客机不创建战斗核心。
 2. 房主调用 `start(localId, seats, seed)`，每个席位传实际玩家 ID 和角色编号。默认使用 `makeStarter(playerId, roleId, equipment)` 和掠夺者，工程师为 1，研究员为 2，装备默认空。启动失败留房，成功后先取齐同版本个人结果，再按 `Update.recipient` 分发，首位可能是客机。两端分别用房间确认的新编号调用 `enter(confirmedBattle, opening)`，确认编号不得取自待校验的开局包。收到本人首份视图后再进战斗。
 3. 调用 `play(instance, target)` 或 `endTurn()`。返回真只表示请求已交给发送回调。`waiting()` 时不可重复操作。联机层把 #17 的按键请求映射成带实例和目标的 `Request`，按绑定身份、场次和请求号查重，比较 `expectedVersion` 与 `BattleHost::version()`。过期调用 `refresh(boundId, request)`，合法新请求才调用 `apply(boundId, request)`。只有核心成功才推进版本。
 4. 后续消息交给 `receive`。本人响应携带请求号，队友更新用 0。通知从 `Update.reply` 读取状态、事件、错误和战果。`reselect` 表示刷新并提示手动重选，不能自动重发。终局只认带战果的正式消息，先到的无战果刷新不解锁也不吞掉最后一击。传输层需保证正式结果送达。

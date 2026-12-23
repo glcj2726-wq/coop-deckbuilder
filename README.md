@@ -15,25 +15,26 @@
 | [战斗界面](src/app/battle_scene.cpp) | 单人实战已接入手绘场景。`shared_ui` 提供七个 `railui` 组件，可用于房间、选牌与奖励页面 | [组件用法与独立样例](src/app/ui/README.md) |
 | [战斗核心](src/core/battle.h) | 单人和本地双人回合、意图预告、团队战果、个人视图与事件过滤、能力请求执行与失败回滚 | [单场规则与回滚](tests/battle_tests.cpp) |
 | [角色与卡牌](src/content/README.md) | 工程师、研究员、7 种牌、两套初始牌组。`Loadout` 按实际牌效判断护车和施毒，可独立生成效果请求 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
+| [本地战斗会话](src/app/battle_session.h) | `BattleHost` 组装单人或双人战斗，按玩家分发个人战况。支持工程师维修、三种遗物及调用方传入的跨战生命和牌组。研究员的毒素催化仍未进牌池 | [会话示例](tests/session_demo.cpp) · [角色与遗物联调](tests/content_battle_tests.cpp) |
 | [冒险与敌人](src/adventure/README.md) | 掠夺者按车况选招，双人战斗中优先攻击生命最低的玩家，同血按开局顺序取首位 | [单人及双人掠夺者测试](tests/adventure_tests.cpp) |
 
 **待联调**　核心已能执行 `PlayerAbility` 返回的计划。正式游戏仍需将 `Loadout` 接到该接口，并在开局时绑定角色和装备，见[内容接入约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-7919111117)。完整章节、联机传输和双人战斗界面仍需接入。分工见 [AGENTS.md](AGENTS.md)。
 
 **主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。
 
-**分支进度**　[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 使用模拟战斗验证房间与通信，尚未合入 `main`。
+**分支进度**　[#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 已用同机 TCP 双进程验证真实战斗，[#28](https://github.com/glcj2726-wq/coop-deckbuilder/pull/28) 已在游戏窗口验证同机双人演示。两者均未合入 `main`。正式房间接入和双机验收见 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15)。
 
 ## 从干净仓库运行
 
 在 Windows 的仓库根目录打开 PowerShell。建议使用简短的本地英文路径。已验证 VS 2026、MSVC v145、Windows SDK 10.0.26100.0、CMake/CTest 4.3.1、Win32（x86）Release。需要 VS 的「使用 C++ 的桌面开发」、x86/x64 工具、Windows SDK 和 CMake 工具。脚本用 vswhere 查找 VS，优先选其自带的 CMake，找不到时查 PATH。无需改系统环境变量或运行引擎的 Python 脚本。
 
-**只跑测试**可以跳过引擎。脚本会配置独立的 `build/tests`，设置 `BUILD_GAME=OFF`，构建并运行 CTest。
+**只跑测试**可以跳过引擎。脚本会配置独立的 `build/tests`，设置 `BUILD_GAME=OFF`，构建并运行 CTest。 构建后运行 `.\build\tests\Release\session_demo.exe`，可验证过期重选、回房重开和跨战配置。`content.integration.*` 和 `session.*` 已覆盖真实角色与遗物，游戏窗口仍待联调。
 
 ```powershell
 .\scripts\build.ps1 -TestsOnly
 ```
 
-主干共注册 38 项 CTest，含工具链 1 项、战斗 19 项、内容 11 项、冒险 7 项。图形界面另行实测。
+本次复验共 53 项 CTest 通过，含工具链 1 项、战斗 19 项、内容 15 项、冒险 7 项、会话 11 项。图形界面另行实测。
 
 **能力执行测试**　`battle.ability_timing`、`battle.ability_team`、`battle.ability_stop` 和 `battle.ability_rollback` 用测试替身验证触发顺序、双人叠加与隐私、终局停止和失败重试。实际角色与遗物还需在内容接入后联调。
 

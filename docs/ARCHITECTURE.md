@@ -20,11 +20,11 @@
 
 | 模块 | 当前实现 | 建议的下一步 |
 | --- | --- | --- |
-| 核心 | `Battle` 支持一或两名玩家共享列车与敌人，按玩家提供战况和事件，执行能力请求并在失败时回滚 | 与内容层联调真实角色及遗物 |
-| 内容 | [两名角色和七种牌](../src/content/README.md)，[角色与三件遗物](../src/content/ABILITIES.md) 可独立产生请求 | 对接 `PlayerAbility`，验证战斗内实际变化 |
+| 核心 | `Battle` 支持一或两名玩家共享列车与敌人，按玩家提供战况和事件，执行能力请求并在失败时回滚 | 支持研究员催化牌的出牌前校验和结算 |
+| 内容 | [两名角色和七种牌](../src/content/README.md)，[角色与三件遗物](../src/content/ABILITIES.md) 通过[内容适配器](../src/content/battle_adapter.h)接入本地战斗会话 | 研究员专属催化牌待接入 |
 | 敌人与冒险 | 可选固定意图表或动态策略，[掠夺者](../src/adventure/README.md) 按列车耐久选招，攻击玩家时选生命最低者，同血按开局顺序取首位。首版双人联调用不同角色 | 其余敌人、首领、分支、战后奖励和跨战进度 |
-| 应用与界面 | [单人战斗场景](../src/app/battle_scene.cpp) 已接入 `Battle`，可出牌、结束回合、查看日志、结算和重开 | 提供房间开战与个人战况入口，接入冒险流程 |
-| 联机 | [#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 在独立分支用模拟战况验证房间与同步 | [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15) 跟进房间与真实战斗的对接及双机联调 |
+| 应用与界面 | [本地会话](../src/app/battle_session.h)支持开战、分发个人战况和重开。[主干游戏窗口](../src/app/battle_scene.cpp)仍直接调用 `Battle` | 将公共界面接入会话，串联冒险流程 |
+| 联机 | [#17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17) 在独立分支通过同机 TCP 双进程验证房间和真实战斗 | [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15) 跟进房间与战斗界面的对接及双机联调 |
 
 **依赖方向**　应用层组装各模块。核心声明结算所需的数据和行为接口，内容与冒险模块提供实现。界面和网络层提交请求、读取结果。读取 JSON、加载图片、收发网络消息都在核心外完成。
 
@@ -112,7 +112,7 @@ classDiagram
     Loadout ..> Plan : onEvent
 ```
 
-`Battle` 已通过 `EnemyBehavior` 调用掠夺者策略。`Battle` 在开局、出牌和回合结束时调用已配置的 `PlayerAbility::onEvent`，校验并执行返回的计划。内容层的 `Loadout` 返回 `content::Plan`，仍需适配为核心的 `battle::AbilityPlan`。
+`Battle` 已通过 `EnemyBehavior` 调用掠夺者策略。`Battle` 在开局、出牌和回合结束时调用已配置的 `PlayerAbility::onEvent`，校验并执行返回的计划。[内容适配器](../src/content/battle_adapter.cpp)将 `Loadout` 返回的 `content::Plan` 转换为 `battle::AbilityPlan`。
 
 | 要新增什么 | 修改的位置 | 应保持不变的部分 |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ classDiagram
 
 ## 5. 一次操作怎样穿过这些接口
 
-以下为目标流程。核心已支持能力触发、追加效果执行和按接收者过滤事件。`Loadout` 适配和网络分发仍待接入。
+以下为目标流程。核心已支持能力触发、追加效果执行和按接收者过滤事件。`BattleHost` 已接入角色与装备，分发双方同版本的个人结果。网络传输仍在分支验证。
 
 ```mermaid
 sequenceDiagram
@@ -220,7 +220,7 @@ sequenceDiagram
 
 ## 6. 验收清单
 
-**现有基线**　按 [README](../README.md) 在 Windows 执行 `.\scripts\build.ps1 -TestsOnly`。B01 至 B06 已有测试。内容测试覆盖角色牌组和独立规则，冒险测试覆盖一名动态敌人。C01、C02 的实战效果和 E01 的完整敌人阵容仍需验收。其余目标按下表实测。
+**现有基线**　按 [README](../README.md) 在 Windows 执行 `.\scripts\build.ps1 -TestsOnly`。B01 至 B06 已有测试。[内容联调](../tests/content_battle_tests.cpp)和[会话测试](../tests/session_tests.cpp)覆盖维修、遗物叠加、队友隔离与回房重开。两名角色的专属机制、遗物在正式窗口的联动和完整敌人阵容仍需验收。其余目标按下表实测。
 
 | 编号 | 输入与操作 | 通过标准 |
 | --- | --- | --- |

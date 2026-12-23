@@ -10,7 +10,7 @@
 
 - 第 4、7 节的 8 张牌和两轮固定意图来自 [battle_tests.cpp](../tests/battle_tests.cpp)。这些数据用于复验基础结算。
 - [内容目录](../src/content/catalog.cpp) 提供工程师和研究员，每人 10 张初始牌。可在 [adventure_tests.cpp](../tests/adventure_tests.cpp) 查看两名角色分别对战动态掠夺者的例子。
-- `Setup.players` 接受一或两名玩家。[本地双人示例](../tests/battle_tests.cpp)覆盖交替出牌、个人视图和全队胜负。核心已能执行能力计划，实际角色和遗物适配、章节、联机传输与双人界面尚未接入。
+- `Setup.players` 接受一或两名玩家。[本地双人示例](../tests/battle_tests.cpp)覆盖交替出牌、个人视图和全队胜负。[本地会话](../src/app/battle_session.h)通过[内容适配器](../src/content/battle_adapter.h)执行工程师维修和三件遗物的规则。主干尚未接入章节、联机传输与双人界面。
 
 ## 2. 各模块交接什么（含后续目标）
 
@@ -103,7 +103,7 @@
 
 - **角色与遗物**　核心只在基础牌效全部完成且战斗继续时分发 `Played`。致胜牌仍有 `PlayAccepted`，不会追加出牌后效果。能力计划非法时撤销整次操作，保留上个版本的双方视图和事件。内容层提供 [Loadout](../src/content/ABILITIES.md)。触发时点、实际牌效、请求顺序与回滚要求见[接口说明](INTERFACES.md)。
 - **敌人与冒险**　参考[掠夺者接入示例](../src/adventure/README.md)。战后进度由冒险模块维护。下方的机甲和补给站是验收示例，数值不约束正式关卡。
-- **双人合作**　[联机约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263)采用房主串行结算，过期请求需刷新后重选，任一玩家倒下即全队失败。核心已按接收者过滤事件。应用层须在下一次操作前调用 `replyFor` 获取另一人的同版本结果，详见[本地双人联调](INTERFACES.md#本地双人联调)。
+- **双人合作**　[联机约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263)采用房主串行结算，过期请求需刷新后重选，任一玩家倒下即全队失败。核心已按接收者过滤事件。`BattleHost` 已在下一次操作前调用 `replyFor` 获取另一人的同版本结果，详见[本地双人联调](INTERFACES.md#本地双人联调)。
 - **可选机制**　韧性、击破和列车支援尚无可用接口。
 
 ## 7. 验收用例
