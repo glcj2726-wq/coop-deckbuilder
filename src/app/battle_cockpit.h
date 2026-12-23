@@ -1,0 +1,20 @@
+#pragma once
+
+#include "app/ui/components.h"
+#include "core/battle.h"
+
+namespace cockpit {
+std::string roleName(std::optional<battle::Id> role);
+std::string actorName(const battle::View& view, battle::Actor actor);
+std::string relicName(battle::Id id);
+
+void status(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view, int enemyMax);
+void turn(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view);
+void instruments(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view);
+void handCard(cocos2d::Node* hud, const railui::Skin& skin, const railui::CardData& card,
+              cocos2d::Vec2 center, float angle, bool enabled, bool selected, railui::Click click);
+void lever(cocos2d::Node* hud, const railui::Skin& skin, const std::string& caption,
+           bool enabled, railui::Click click);
+void hint(cocos2d::Node* hud, const railui::Skin& skin, const std::string& message);
+void logButton(cocos2d::Node* hud, const railui::Skin& skin, railui::Click click);
+} // namespace cockpit

@@ -32,31 +32,41 @@ void TrainStage::plaque(float x, float top, float w, float h, bool enemy) {
                                            : Color4F(0.10f,0.12f,0.13f,1));
 }
 
-bool TrainStage::init() {
+bool TrainStage::init() { return buildStage(false); }
+bool TrainStage::initCockpit() { return buildStage(true); }
+
+bool TrainStage::buildStage(bool cockpit) {
     if (!Scene::init()) return false;
     skin_.compactCard = true;
     skin_.cardFrame = "train/ui/card-frame.png";
     skin_.buttonImage = "train/ui/action-button.png";
     layer("world/dusk.png",0,-52,960);
-    layer("world/ruins.png",0,10,960);
-    layer("world/track.png",0,142,960);
-    layer("world/engineer.png",241,98,134);
-    if (auto* smoke = layer("fx/smoke.png",320,20,138)) {
+    layer("world/ruins.png",0,cockpit ? -19 : 10,960);
+    layer("world/track.png",0,cockpit ? 89 : 142,960);
+    if (!cockpit) layer("world/engineer.png",241,98,134);
+    if (auto* smoke = layer("fx/smoke.png",cockpit ? 329 : 320,cockpit ? -38 : 20,cockpit ? 151 : 138)) {
         smoke->setFlippedX(true);
         smoke->setOpacity(217);
     }
-    layer("world/engine.png",-12,121,650);
-    layer("world/raider.png",715,182,221);
+    if (cockpit) layer("world/engineer.png",242,52,141);
+    layer("world/engine.png",cockpit ? 13 : -12,cockpit ? 81 : 121,cockpit ? 607 : 650);
+    layer("world/raider.png",715,cockpit ? 137 : 182,221);
 
-    auto* base = LayerGradient::create({38,43,46,255},{20,23,25,255});
-    base->setContentSize({960,145});
-    addChild(base);
-    auto* rim = DrawNode::create();
-    addChild(rim);
-    rim->drawSolidRect({0,145},{960,151},Color4F(0.13f,0.12f,0.11f,1));
-    rim->drawSolidRect({0,145},{960,148},Color4F(0.54f,0.41f,0.31f,1));
-    if (auto* bolt = layer("icons/lightning-trio.png",25,444,34))
-        bolt->setColor({255,244,154});
+    if (cockpit) {
+        auto* console = layer("cockpit/console.png",0,318,960);
+        if (!console) return false;
+        console->setScaleY(222.f / console->getContentSize().height);
+    } else {
+        auto* base = LayerGradient::create({38,43,46,255},{20,23,25,255});
+        base->setContentSize({960,145});
+        addChild(base);
+        auto* rim = DrawNode::create();
+        addChild(rim);
+        rim->drawSolidRect({0,145},{960,151},Color4F(0.13f,0.12f,0.11f,1));
+        rim->drawSolidRect({0,145},{960,148},Color4F(0.54f,0.41f,0.31f,1));
+        if (auto* bolt = layer("icons/lightning-trio.png",25,444,34))
+            bolt->setColor({255,244,154});
+    }
     hud_ = Node::create();
     hud_->setContentSize(getContentSize());
     addChild(hud_);

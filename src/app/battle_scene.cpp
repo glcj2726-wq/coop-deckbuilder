@@ -1,7 +1,10 @@
 #include "battle_scene.h"
-#include "app/ui/train_stage.h"
-#include "adventure/raider_behavior.h"
-#include "content/catalog.h"
+#include "app/battle_cockpit.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
 
 namespace {
 using namespace cocos2d;
@@ -11,23 +14,24 @@ using std::string;
 using std::to_string;
 
 constexpr int pageSize = 10;
-const Rect enemyArea(710,212,230,226);
+const Rect enemyArea(708,540-280,237,153);
 
-string nameOf(Actor actor) {
-    switch (actor.kind) {
-    case Kind::Player: return "工程师";
-    case Kind::Train: return "列车";
-    case Kind::Enemy: return "掠夺者";
-    default: return "系统";
-    }
+using cockpit::roleName;
+using cockpit::actorName;
+using cockpit::relicName;
+
+string cardName(Id id) {
+    const auto& names = content::catalog().names;
+    const auto found = names.find(id);
+    return found == names.end() ? "卡牌 "+to_string(id) : found->second;
 }
 
 CardData describe(const CardView& item) {
     static const char* files[] = {"", "01-shot", "02-cannon", "03-guard",
                                   "04-brace", "05-gas", "06-cover", "07-corrosion"};
     const auto id = item.card.definition;
-    CardData data{content::catalog().names.at(id),to_string(item.cost),"",""};
-    if (id < std::size(files)) data.image = string("train/cards/")+files[id]+".png";
+    CardData data{cardName(id),to_string(item.cost),"",""};
+    if (id && id < std::size(files)) data.image = string("train/cards/")+files[id]+".png";
     for (const auto& effect : item.effects) {
         if (!data.effect.empty()) data.effect += "\n";
         data.effect += effect.recipient == Recipient::Train ? "列车" :
@@ -39,228 +43,356 @@ CardData describe(const CardView& item) {
     return data;
 }
 
-// Use the core's sequence numbers. Played is not a second play, and is absent on lethal hits.
-string explain(const battle::Event& e) {
+// Use the core's sequence numbers. Played is not a second play.
+string explain(const battle::Event& e, const View& view) {
     using T = battle::EventType;
-    const auto source = nameOf(e.source), target = nameOf(e.target);
+    const auto source = actorName(view,e.source), target = actorName(view,e.target);
     const auto delta = to_string(e.before)+" → "+to_string(e.after);
+    const auto origin = e.relicId ? source+"的"+relicName(*e.relicId) : source;
     switch (e.type) {
     case T::Started: return "战斗开始";
-    case T::Shuffled: return "洗牌";
+    case T::Shuffled: return target+"洗牌";
     case T::Announced: return "预告   掠夺者将攻击"+target+"   "+to_string(e.after);
     case T::PlayAccepted:
-        return source+"打出「"+content::catalog().names.at(e.card->definition)+"」"+
+        if (!e.card) return {};
+        return source+"打出「"+cardName(e.card->definition)+"」"+
                (e.target.kind == Kind::System ? "" : "指向"+target);
-    case T::Energy: return "能量   "+delta;
+    case T::Energy: return target+"能量   "+delta;
     case T::Shield:
         return (e.source.kind == Kind::System ? "回合清盾" :
-                e.after > e.before ? source+"加盾" : source+"攻击被抵挡")+"   "+target+"护盾 "+delta;
+                e.after > e.before ? origin+"加盾" : source+"攻击被抵挡")+"   "+target+"护盾 "+delta;
     case T::Health:
-        return (e.target.kind == Kind::Enemy && !e.card ? "毒伤" : source+"攻击")+
+        return (e.after > e.before ? origin+"维修" :
+                e.target.kind == Kind::Enemy && !e.card ? "毒伤" : source+"攻击")+
                "   "+target+(e.target.kind == Kind::Train ? "耐久 " : "生命 ")+delta;
-    case T::Poison: return (e.card ? source+"施毒" : "毒层衰减")+"   "+target+"中毒 "+delta;
-    case T::Ended: return "工程师结束回合";
+    case T::Poison:
+        return (e.after > e.before ? origin+"施毒" : "毒层衰减")+"   "+target+"中毒 "+delta;
+    case T::Parts: return source+"零件   "+delta;
+    case T::PendingTrainShield: return origin+"待发车盾   "+delta;
+    case T::Ended: return source+"结束回合";
     case T::AttackCancelled: return "掠夺者中毒身亡，取消对"+target+"的攻击";
     case T::Finished: return "战斗结束";
     default: return {};
     }
 }
 
-class BattleScene final : public TrainStage {
-    Battle fight_;
-    int enemyMax_ = 0;
-    battle::Action actor_{0,1};
-    std::uint32_t seed_;
-    battle::View state_{};
-    std::optional<Result> result_;
-    std::optional<Id> selected_;
-    std::vector<string> history_;
-    bool reading_ = false;
+class BattleScene final : public SessionBattleScene {
+    struct Endpoint {
+        Id id = 0;
+        std::unique_ptr<app::BattleSession> session;
+        std::optional<Result> result;
+        std::vector<string> history;
+        string feedback;
+        int enemyMax = 0;
+    };
 
-    void restart() {
-        fight_ = Battle{};
-        history_.clear();
-        selected_.reset();
-        result_.reset();
-        reading_ = false;
-        const auto& catalog = content::catalog();
-        Setup setup;
-        setup.battleId = ++actor_.battleId;
-        setup.players.push_back(catalog.starter(content::Role::Engineer,actor_.playerId));
-        setup.train = {{Kind::Train,1},12};
-        setup.definitions = catalog.definitions;
-        setup.seed = seed_;
-        adventure::configureRaider(setup, 1);
-        enemyMax_ = setup.enemy.health;
-        receive(fight_.start(setup));
+    std::array<Endpoint, 2> players_;
+    std::size_t active_ = 0;
+    std::optional<LocalBattleOptions> local_;
+    std::unique_ptr<app::BattleHost> host_;
+    std::vector<std::pair<Id, app::Request>> requests_;
+    std::vector<app::Update> deliveries_;
+    std::function<void()> returnToRoom_;
+    std::optional<Id> selected_;
+    bool reading_ = false;
+    bool failed_ = false;
+
+    Endpoint& active() { return players_[active_]; }
+    const View& view() { return active().session->view().value(); }
+
+    void addEndpoint(std::size_t i, Id id, app::BattleSession::Send send) {
+        auto& endpoint = players_[i];
+        endpoint.id = id;
+        endpoint.session = std::make_unique<app::BattleSession>(id, std::move(send),
+            [this, i](const app::Update& update) { notified(i, update); });
     }
 
-    void receive(const Reply& reply) {
-        if (!reply.state) {
-            if (reply.error == battle::Error::InsufficientEnergy) render("能量不足，未出牌");
-            else if (reply.error == battle::Error::InvalidTarget) render("目标无效，请点击掠夺者");
-            else addChild(Dialog::create(getContentSize(),"操作失败",
-                "核心错误 "+to_string(static_cast<int>(reply.error))),100);
-            return;
+    void restart() {
+        for (auto& endpoint : players_) {
+            if (endpoint.session) endpoint.session->leave();
+            endpoint.history.clear();
+            endpoint.result.reset();
+            endpoint.feedback.clear();
         }
         selected_.reset();
-        state_ = *reply.state;
-        result_ = reply.result;
-        for (const auto& e : reply.events) {
-            const auto line = explain(e);
-            if (!line.empty()) history_.push_back(to_string(e.sequence)+"    "+line);
+        reading_ = false;
+        requests_.clear();
+        deliveries_.clear();
+        host_->leave();
+        std::vector<app::Seat> seats;
+        const auto add = [&](Id id, Id role) {
+            app::Seat seat{id, role};
+            if (local_->demoRelics) {
+                seat.equipment = {role == 1 ? content::Relic::Armor : content::Relic::Amplifier,
+                                  content::Relic::Battery};
+            }
+            seats.push_back(std::move(seat));
+        };
+        add(players_[0].id, local_->roleId);
+        if (local_->coopDemo) add(players_[1].id, local_->roleId == 1 ? 2 : 1);
+        failed_ = host_->start(players_[0].id, std::move(seats), local_->seed) != battle::Error::None;
+        if (!failed_) drainDeliveries(host_->battleId());
+        render();
+    }
+
+    void drainDeliveries(std::optional<Id> opening = std::nullopt) {
+        for (const auto& update : deliveries_) {
+            const std::size_t i = update.recipient == players_[0].id ? 0 : 1;
+            auto& endpoint = players_[i];
+            if (!endpoint.session || endpoint.id != update.recipient) continue;
+            if (opening) endpoint.session->enter(*opening, update);
+            else endpoint.session->receive(update);
         }
+        deliveries_.clear();
+    }
+
+    void update(float) override {
+        // Deliver all of one operation before the host resolves the next.
+        auto pending = std::move(requests_);
+        requests_.clear();
+        for (const auto& [id, request] : pending) {
+            host_->apply(id, request);
+            drainDeliveries();
+        }
+    }
+
+    void notified(std::size_t i, const app::Update& update) {
+        auto& endpoint = players_[i];
+        const auto& reply = update.reply;
+        endpoint.feedback.clear();
+        if (update.reselect) endpoint.feedback = "战况更新，请重选";
+        if (reply.error == battle::Error::InsufficientEnergy) endpoint.feedback = "能量不足";
+        else if (reply.error == battle::Error::InvalidTarget) endpoint.feedback = "目标无效，请重选";
+        else if (reply.error == battle::Error::WrongPhase) endpoint.feedback = "本回合已结束";
+        else if (reply.error == battle::Error::NotInHand) endpoint.feedback = "手牌已变化，请重选";
+        else if (reply.error != battle::Error::None)
+            endpoint.feedback = "操作失败（" + to_string(static_cast<int>(reply.error)) + "）";
+
+        if (reply.result) endpoint.result = reply.result;
+        const auto& state = endpoint.session->view();
+        if (state) {
+            if (state->version == 1) endpoint.enemyMax = state->enemy.health;
+            for (const auto& event : reply.events) {
+                const auto line = explain(event, *state);
+                if (!line.empty()) endpoint.history.push_back(to_string(event.sequence)+"    "+line);
+            }
+        }
+        if (i == active_) {
+            selected_.reset();
+            if (!reading_) render();
+        }
+    }
+
+    bool canAct() {
+        return active().session->view() && view().phase == Phase::Player &&
+               !view().ended && !active().session->waiting();
+    }
+
+    void play(Id instance, std::optional<Actor> target = std::nullopt) {
+        selected_.reset();
+        active().feedback.clear();
+        active().session->play(instance, target);
         render();
     }
 
     void choose(Id instance) {
+        if (!canAct()) return;
         if (selected_ == instance) {
             selected_.reset();
-            render("已取消选牌");
+            active().feedback = "已取消选牌";
+            render();
             return;
         }
-        if (selected_) {
-            render("请先取消选牌，或点击掠夺者");
-            return;
-        }
-        const auto current = fight_.view(actor_);
-        if (!current) return;
-        for (const auto& item : current->hand) {
-            if (item.card.instance != instance) continue;
-            if (item.choices.empty() || item.cost > current->energy) {
-                receive(fight_.play(actor_,instance));
-            } else {
-                selected_ = instance;
-                render();
-            }
-            return;
+        const auto& hand = view().hand;
+        const auto item = std::find_if(hand.begin(), hand.end(),
+            [instance](const CardView& card) { return card.card.instance == instance; });
+        if (item == hand.end()) return;
+        if (item->choices.empty() || item->cost > view().energy) {
+            play(instance);
+        } else {
+            selected_ = instance;
+            active().feedback.clear();
+            render();
         }
     }
 
     void target(Vec2 point) {
-        if (!selected_ || reading_ || result_) return;
+        if (!selected_ || reading_ || !canAct()) return;
         if (!Rect(0,0,960,540).containsPoint(point)) return;
-        if (enemyArea.containsPoint(point)) receive(fight_.play(actor_,*selected_,state_.enemy.actor));
-        else render("目标无效，请点击掠夺者");
+        const auto& hand = view().hand;
+        const auto item = std::find_if(hand.begin(), hand.end(),
+            [this](const CardView& card) { return card.card.instance == *selected_; });
+        if (item != hand.end() && enemyArea.containsPoint(point) &&
+            std::find(item->choices.begin(), item->choices.end(), view().enemy.actor) != item->choices.end()) {
+            play(*selected_, view().enemy.actor);
+        } else {
+            active().feedback = "请点击掠夺者";
+            render();
+        }
     }
 
-    void button(float x, float top, float width, const string& label, Click click) {
+    void button(float x, float top, float width, const string& label, Click click,
+                bool enabled = true) {
         auto* b = GameButton::create({width,42},label,std::move(click),skin_);
         b->setPosition(x,540-top);
+        b->setEnabled(enabled);
         hud_->addChild(b);
     }
 
-    void status(const Unit& unit, int maximum, float top) {
-        plaque(14,top,280,33);
-        text(nameOf(unit.actor),53,top+16,15);
-        text(to_string(unit.health)+" / "+to_string(maximum),121,top+16,16);
-        text("盾 "+to_string(unit.shield),259,top+16,15);
-        auto* gauge = DrawNode::create();
-        gauge->setPosition(162,540-top-21);
-        gauge->drawSolidRect({0,0},{65,10},Color4F(0.2f,0.28f,0.28f,1));
-        if (unit.health > 0)
-            gauge->drawSolidRect({0,0},{65.f*unit.health/maximum,10},Color4F(0.46f,0.84f,0.76f,1));
-        hud_->addChild(gauge);
-    }
-
-    void render(const string& feedback = {}) {
+    void render() {
         hud_->removeAllChildren();
         reading_ = false;
-        const auto& v = state_;
-        status(v.train,v.maxTrainDurability,12);
-        status(v.player,content::catalog().characters.at(content::Role::Engineer).health,50);
-        plaque(414,12,132,35);
-        text("第 "+to_string(v.round)+" 回合",480,29,17);
-        button(870,34,148,"战斗日志",[this]{ showLog(static_cast<int>(history_.size())); });
-        plaque(716,105,218,34,true);
-        text(v.intent ? "将攻击"+nameOf(v.intent->target)+"   "+to_string(v.intent->damage) :
-                        "战斗结束",825,122,16);
-        plaque(716,140,218,30,true);
-        text("掠夺者  "+to_string(v.enemy.health)+" / "+to_string(enemyMax_)+
-             "    毒 "+to_string(v.enemy.poison),825,155,15);
-        text("能量",88,414,16);
-        text(to_string(v.energy),87,462,31);
-        text("抽牌堆 "+to_string(v.drawCount)+"    弃牌堆 "+to_string(v.discardCount),107,510,15);
-        if (result_) {
+        if (!active().session->view()) {
+            plaque(265,188,430,135);
+            text(failed_ ? "无法开启战斗" : "等待房间确认开战",480,228,23);
+            if (failed_) button(480,280,184,"重试",[this]{ restart(); });
+            else if (returnToRoom_) button(480,280,184,"返回房间",returnToRoom_);
+            return;
+        }
+
+        const auto& v = view();
+        cockpit::status(hud_,skin_,v,active().enemyMax);
+        cockpit::turn(hud_,skin_,v);
+        cockpit::instruments(hud_,skin_,v);
+        cockpit::logButton(hud_,skin_,[this] {
+            const int count = static_cast<int>(active().history.size());
+            showLog(count,count);
+        });
+        if (local_ && local_->coopDemo)
+            button(193,514,78,"换视角",[this]{ active_ = 1-active_; selected_.reset(); render(); });
+        if (local_ && local_->demoRelics) text("演示遗物",797,385,12);
+        else if (local_ && local_->coopDemo) text("同机双人",797,385,12);
+
+        if (active().result) {
             showResult();
             return;
         }
         if (selected_) {
             auto* outline = DrawNode::create();
             outline->drawRect(enemyArea.origin,{enemyArea.getMaxX(),enemyArea.getMaxY()},
-                              Color4F(1,0.85f,0.32f,1));
+                              Color4F(1,0.85f,0.32f,0.82f));
             hud_->addChild(outline);
         }
-        const float start = 480.f-66.5f*(static_cast<float>(v.hand.size())-1);
-        int index = 0;
-        for (const auto& item : v.hand) {
+        const bool enabled = canAct();
+        for (std::size_t i=0;i<v.hand.size();++i) {
+            const auto& item = v.hand[i];
             const auto id = item.card.instance;
-            auto* card = CardWidget::create(describe(item),[this,id]{ choose(id); },skin_);
-            card->setPosition(start+133*index++,99.5f);
-            card->setSelected(selected_ == id);
-            hud_->addChild(card);
+            const auto slot = static_cast<float>(i)-(static_cast<float>(v.hand.size())-1)*0.5f;
+            const bool selected = selected_ == id;
+            const float top = 444.f + std::abs(slot)*4.f - (selected ? 9.f : 0.f);
+            cockpit::handCard(hud_,skin_,describe(item),{485.f+slot*113.f,540.f-top},
+                              slot*6.2f,enabled,selected,[this,id]{ choose(id); });
         }
-        if (!feedback.empty() || selected_) {
-            plaque(299,51,362,34,!feedback.empty());
-            text(feedback.empty() ? "点击掠夺者，再点此牌取消" : feedback,480,68,16);
-        }
-        text(selected_ ? "等待选择目标" : "点手牌出牌",849,410,15);
-        if (selected_) button(849,461,190,"取消选牌",[this]{ selected_.reset(); render(); });
-        else button(849,461,190,"结束回合",[this]{ receive(fight_.endTurn(actor_)); });
+        const auto& feedback = active().feedback;
+        const bool waiting = active().session->waiting();
+        if (!feedback.empty()) cockpit::hint(hud_,skin_,feedback);
+        else if (waiting) cockpit::hint(hud_,skin_,"等待房主响应");
+        else if (v.ended) cockpit::hint(hud_,skin_,"等待队友结束");
+        else if (selected_) cockpit::hint(hud_,skin_,"点击掠夺者");
+
+        if (selected_) cockpit::lever(hud_,skin_,"取消选牌",enabled,[this]{ selected_.reset(); render(); });
+        else cockpit::lever(hud_,skin_,waiting ? "等待响应" : v.ended ? "本回合已结束" : "结束回合",enabled,
+            [this]{
+                active().feedback.clear();
+                active().session->endTurn();
+                render();
+            });
     }
 
     void showResult() {
-        const auto& r = *result_;
-        plaque(265,160,430,217);
-        text(r.outcome == Outcome::Victory ? "胜利 · 击退掠夺者" :
-             r.outcome == Outcome::TrainLost ? "失败 · 列车损毁" : "失败 · 工程师倒下",480,206,26);
-        text("工程师 "+to_string(r.playerHealth)+"    列车 "+to_string(r.durability)+
-             "    掠夺者 "+to_string(state_.enemy.health),480,253,18);
-        text("种子 "+to_string(seed_),480,287,15);
-        button(480,333,184,"重新开始",[this]{ restart(); });
+        const auto& result = *active().result;
+        const auto& v = view();
+        text(result.outcome == Outcome::Victory ? "胜利 · 击退掠夺者" :
+             result.outcome == Outcome::TrainLost ? "失败 · 列车损毁" : "失败 · 玩家倒下",485,414,26);
+        string health;
+        for (const auto& player : v.players) {
+            const auto it = result.healthByPlayer.find(player.unit.actor.id);
+            const int hp = it == result.healthByPlayer.end() ? player.unit.health : it->second;
+            health += roleName(player.roleId)+" "+to_string(hp)+"    ";
+        }
+        text(health+"列车 "+to_string(result.durability),485,455,18);
+        text(local_ ? "种子 "+to_string(local_->seed) : "战斗 "+to_string(v.battleId),485,495,15);
+        if (local_) cockpit::lever(hud_,skin_,"重新开始",true,[this]{ restart(); });
+        else cockpit::lever(hud_,skin_,"返回房间",true,returnToRoom_);
     }
 
     // Page backwards from the latest entry. Only the oldest page may be short.
-    void showLog(int last) {
+    void showLog(int last, int count) {
         reading_ = true;
         hud_->removeAllChildren();
-        const int count = static_cast<int>(history_.size());
+        const auto& history = active().history;
         const int first = (std::max)(0,last-pageSize);
         plaque(165,38,630,464);
-        text("战斗日志    "+to_string(first+1)+"–"+to_string(last)+" / "+to_string(count)+
-             "     种子 "+to_string(seed_),480,78,20);
+        text("战斗日志    "+to_string(last ? first+1 : 0)+"–"+to_string(last)+" / "+to_string(count)+
+             (local_ ? "     种子 "+to_string(local_->seed) : ""),480,78,20);
         for (int i=first;i<last;++i) {
-            auto* row = Label::createWithSystemFont(history_[i],skin_.font,17);
+            auto* row = Label::createWithSystemFont(history[i],skin_.font,17);
             row->setAnchorPoint({0,0.5f});
             row->setPosition(209,414.f-31*(i-first));
             row->setColor({255,232,191});
             hud_->addChild(row);
         }
-        if (first>0) button(302,458,145,"较早记录",[this,first]{ showLog(first); });
+        if (first>0) button(302,458,145,"较早记录",[this,first,count]{ showLog(first,count); });
         button(480,458,145,"返回",[this]{ render(); });
-        if (last<count) button(658,458,145,"较新记录",[this,last]{ showLog(last+pageSize); });
+        if (last<count) button(658,458,145,"较新记录",[this,last,count]{ showLog((std::min)(count,last+pageSize),count); });
     }
 
 public:
-    bool launch(std::uint32_t seed) {
-        if (!TrainStage::init()) return false;
-        seed_ = seed;
+    CREATE_FUNC(BattleScene);
+
+    bool init() override {
+        if (!TrainStage::initCockpit()) return false;
         auto* world = EventListenerTouchOneByOne::create();
         world->onTouchBegan = [this](Touch*,cocos2d::Event*) { return selected_ && !reading_; };
         world->onTouchEnded = [this](Touch* t,cocos2d::Event*) { target(t->getLocation()); };
         _eventDispatcher->addEventListenerWithSceneGraphPriority(world,this);
-        restart();
         return true;
+    }
+
+    void launchLocal(const LocalBattleOptions& options) {
+        local_ = options;
+        host_ = std::make_unique<app::BattleHost>(
+            [this](app::Update u) { deliveries_.push_back(std::move(u)); });
+        const auto add = [this](std::size_t i, Id id) {
+            addEndpoint(i, id, [this, id](app::Request r) { requests_.emplace_back(id, std::move(r)); });
+        };
+        add(0, 1);
+        if (options.coopDemo) add(1, 2);
+        restart();
+        scheduleUpdate();
+    }
+
+    void launchRoom(Id local, app::BattleSession::Send send, std::function<void()> returnToRoom) {
+        returnToRoom_ = std::move(returnToRoom);
+        addEndpoint(0, local, std::move(send));
+        render();
+    }
+
+    bool enter(Id confirmedBattle, const app::Update& opening) override {
+        return !local_ && active().session->enter(confirmedBattle, opening);
+    }
+
+    bool receive(const app::Update& update) override {
+        if (local_) return false;
+        auto& session = *active().session;
+        const bool wasWaiting = session.waiting();
+        const bool accepted = session.receive(update);
+        if (!accepted && wasWaiting && !session.waiting() && !reading_) render();
+        return accepted;
     }
 };
 } // namespace
 
-cocos2d::Scene* createBattleScene(std::uint32_t seed) {
-    auto* scene = new BattleScene();
-    if (!scene->launch(seed)) {
-        scene->release();
-        return nullptr;
-    }
-    scene->autorelease();
+cocos2d::Scene* createBattleScene(const LocalBattleOptions& options) {
+    auto* scene = BattleScene::create();
+    if (scene) scene->launchLocal(options);
+    return scene;
+}
+
+SessionBattleScene* createSessionBattleScene(Id local, app::BattleSession::Send send,
+                                             std::function<void()> returnToRoom) {
+    if (!local || !send || !returnToRoom) return nullptr;
+    auto* scene = BattleScene::create();
+    if (scene) scene->launchRoom(local, std::move(send), std::move(returnToRoom));
     return scene;
 }
