@@ -1,4 +1,5 @@
 #include "battle_scene.h"
+#include "menu_scene.h"
 #include "app/battle_cockpit.h"
 #include "app/battle_effects.h"
 
@@ -28,11 +29,9 @@ string cardName(Id id) {
 }
 
 CardData describe(const CardView& item) {
-    static const char* files[] = {"", "01-shot", "02-cannon", "03-guard",
-                                  "04-brace", "05-gas", "06-cover", "07-corrosion"};
     const auto id = item.card.definition;
     CardData data{cardName(id),to_string(item.cost),"",""};
-    if (id && id < std::size(files)) data.image = string("train/cards/")+files[id]+".png";
+    data.image = cockpit::cardArt(id);
     for (const auto& effect : item.effects) {
         if (!data.effect.empty()) data.effect += "\n";
         data.effect += effect.recipient == Recipient::Train ? "列车" :
@@ -338,8 +337,12 @@ class BattleScene final : public SessionBattleScene {
         }
         text(health+"列车 "+to_string(result.durability),485,455,18);
         text(local_ ? "种子 "+to_string(local_->seed) : "战斗 "+to_string(v.battleId),485,495,15);
-        if (local_) cockpit::lever(hud_,skin_,"重新开始",true,[this]{ restart(); });
-        else if (returnToRoom_) cockpit::lever(hud_,skin_,"返回房间",true,returnToRoom_);
+        if (local_) {
+            button(674,495,134,"返回主菜单",[] {
+                Director::getInstance()->replaceScene(createMenuScene());
+            });
+            cockpit::lever(hud_,skin_,"重新开始",true,[this]{ restart(); });
+        } else if (returnToRoom_) cockpit::lever(hud_,skin_,"返回房间",true,returnToRoom_);
         else cockpit::lever(hud_,skin_,result.outcome == Outcome::Victory ? "继续冒险" : "结束冒险",
                             static_cast<bool>(onFinished_),[this]{ finishAdventure(); });
     }

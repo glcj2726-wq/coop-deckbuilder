@@ -4,6 +4,7 @@
 #include "core/battle.h"
 
 namespace cockpit {
+std::string cardArt(battle::Id id);
 std::string roleName(std::optional<battle::Id> role);
 std::string actorName(const battle::View& view, battle::Actor actor);
 std::string relicName(battle::Id id);

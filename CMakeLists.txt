@@ -67,7 +67,7 @@ if(BUILD_GAME)
     include(CocosBuildSet)
     add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
 
-    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp src/app/battle_scene.cpp src/app/battle_cockpit.cpp src/app/battle_effects.cpp)
+    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp src/app/menu_scene.cpp src/app/battle_scene.cpp src/app/battle_cockpit.cpp src/app/battle_effects.cpp)
     target_compile_features(CoopDeckbuilder PRIVATE cxx_std_17)
     target_link_libraries(CoopDeckbuilder PRIVATE shared_ui battle_session)
     cocos_copy_target_dll(CoopDeckbuilder)
