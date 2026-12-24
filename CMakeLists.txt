@@ -27,6 +27,9 @@ if(BUILD_TESTING)
         add_test(NAME session.${case} COMMAND session_tests ${case})
     endforeach()
 
+    add_executable(dynamic_balance tests/dynamic_balance.cpp)
+    target_link_libraries(dynamic_balance PRIVATE game_adventure game_content)
+
     add_executable(adventure_tests tests/adventure_tests.cpp)
     target_link_libraries(adventure_tests PRIVATE game_adventure game_content)
     foreach(case IN ITEMS threshold engineer researcher poison_cancel raider_setup coop_targets coop_repair)
