@@ -20,9 +20,9 @@
 | [本地战斗会话](src/app/battle_session.h) | `BattleHost` 组装单人或双人战斗，按玩家分发个人战况。支持工程师维修、三种遗物及调用方传入的跨战生命和牌组。研究员的毒素催化仍未进牌池 | [会话示例](tests/session_demo.cpp) · [角色与遗物联调](tests/content_battle_tests.cpp) |
 | [冒险与敌人](src/adventure/README.md) | 掠夺者按车况选招，双人战斗中优先攻击生命最低的玩家，同血按开局顺序取首位 | [单人及双人掠夺者测试](tests/adventure_tests.cpp) |
 
-**待联调**　游戏窗口已通过应用会话绑定角色和装备。正式房间、TCP、双设备联调和完整章节仍待接入。分工见 [AGENTS.md](AGENTS.md)。
+**冒险与联机**　[单场冒险入口](src/app/battle_scene.h)已支持传入列车开局护盾，玩家确认结算后回传一次战果。[两战试玩](https://github.com/glcj2726-wq/coop-deckbuilder/issues/30)的选牌和站点尚未接到主菜单。[局域网房间与 TCP 战斗](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17)仍在分支上，双设备联调待完成。分工见 [AGENTS.md](AGENTS.md)。
 
-**主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。
+**主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。[动态掠夺者实验](src/content/DYNAMIC_BALANCE.md)另有 76 组对照数据，换牌仅用于模拟，未改正式牌组。
 
 ## 从干净仓库运行
 
