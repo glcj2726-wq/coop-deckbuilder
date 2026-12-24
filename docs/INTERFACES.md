@@ -169,6 +169,8 @@ auto error = game.start(11, {{11, 2}, engineer}, 2026, {10, 12});
 
 **#15 战斗界面入口**　房间调用 `createSessionBattleScene(localId, send, returnToRoom)`。发送回调只入队，返回回调由房间管理场景切换和会话清理。房间确认新局后，向本端场景调用 `enter(confirmedBattleId, opening)`，后续个人消息调用 `receive(update)`。这些调用在 Cocos 主线程执行，并限定在场景有效期间。场景面向一个玩家端点，只显示本人的手牌、牌堆和遗物。队友栏读取公开的生命、盾、能量、结束标记及手牌张数。
 
+[战斗场景](../src/app/battle_scene.cpp)按 `View.players` 中的 `roleId` 显示车上人物，切换视角不改变站位。场景已有 `BattleSession`，发送回调应原样转发它生成的 `Request`，保留场次、请求号和预期版本。若再次调用 `play` 或 `endTurn` 生成请求，重开后回执可能无法匹配。动效由本端根据回执播放，无需同步动画帧。
+
 ## 最少验收例（计划）
 
 | 初始条件与操作 | 预期结果 |

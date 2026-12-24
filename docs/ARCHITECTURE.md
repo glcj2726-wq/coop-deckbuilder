@@ -131,7 +131,7 @@ classDiagram
 
 | 负责人 | 负责范围与交付 | 接给谁 | 主要验收 |
 | --- | --- | --- | --- |
-| LCJ | `src/core/`、`src/app/`、拟建公共 UI。维护战斗规则、列车、视图、事件、战斗画面、临时两战串联与集成 | 给全组提供配置样例、合法操作、错误和状态快照 | B、U，协同 N、A |
+| LCJ | `src/core/`、`src/app/`、公共 UI。维护战斗规则、列车、视图、事件、战斗画面、临时两战串联与集成 | 给全组提供配置样例、合法操作、错误和状态快照 | B、U，协同 N、A |
 | 李俊辰 | `src/network/`。房间、加入与准备界面、连接身份、请求去重、双端同步 | 与 LCJ 约定命令、版本及可见字段 | N |
 | 苏健宇 | `src/content/`。两名角色、初始牌组、牌效、遗物、内容校验与对应展示 | 给核心提供定义与行为，给 UI 提供名称、说明及资源 ID | C，协同 U |
 | 冒险负责人 @wushuaige0925-ship-it | `src/adventure/`。敌人、首领、地图分支、进度、选牌和奖励界面 | 给核心提供意图，接收战果，向应用提供下一场配置 | E、A |
@@ -208,19 +208,19 @@ sequenceDiagram
 
 ### 5.2 手绘界面如何接入
 
-[正式入口](../src/app/main.cpp) 调用 `createBattleScene(seed)`。[战斗场景](../src/app/battle_scene.cpp) 继承 `TrainStage`，使用分层手绘素材，直接调用本地 `Battle`。默认窗口为 960 × 540，`--large` 使用 1200 × 720。当前没有战斗动画。
+[正式入口](../src/app/main.cpp) 将 `LocalBattleOptions` 传给 `createBattleScene`。[战斗场景](../src/app/battle_scene.cpp) 继承 `TrainStage`，通过 `BattleSession` 提交操作，读取个人战况和事件。本地模式由 `BattleHost` 组织战斗。默认窗口为 960 × 540，`--large` 使用 1200 × 720。
 
 | 已有模块 | 输入和职责 |
 | --- | --- |
 | `BattleScene` | 用角色初始牌组和掠夺者策略开局。选牌时保留牌实例 ID，按可选目标提交操作，用返回的快照更新显示，按事件顺序记录日志 |
 | [公共组件](../src/app/ui/components.h) | `GamePanel`、`GameButton`、`CardWidget`、`StatusBar`、`IconBadge`、`Tooltip`、`Dialog` 接收页面提供的显示数据或回调。[示例与用法](../src/app/ui/README.md) |
-| [手绘场景](../src/app/ui/train_stage.cpp) | 复用场景图层和布局。独立的 `TrainSample` 只切换展示数据，实际出牌请运行 `CoopDeckbuilder` |
+| [手绘场景](../src/app/ui/train_stage.cpp) | 根据参战角色显示车上人物。`advanceBattle` 控制背景滚动、车轮、烟雾和停驶。独立的 `TrainSample` 只切换展示数据，实际出牌请运行 `CoopDeckbuilder` |
 
-后续接入联机时，场景需要改为通过应用层提交操作、接收个人视图与过滤后的事件。日志和动画都以核心返回的事件为准，动画完成时不再结算伤害。
+[战斗动效](../src/app/battle_effects.cpp)读取当前视角的成功回执，按事件播放攻击、受击、护盾、维修和毒气效果。重选提示不触发命中。切换视角或重开时清除旧动效。动画不参与伤害结算。房间接入使用 [战斗场景入口](INTERFACES.md)，沿用场景内的个人会话。
 
 ## 6. 验收清单
 
-**现有基线**　按 [README](../README.md) 在 Windows 执行 `.\scripts\build.ps1 -TestsOnly`。B01 至 B06 已有测试。[内容联调](../tests/content_battle_tests.cpp)和[会话测试](../tests/session_tests.cpp)覆盖维修、遗物叠加、队友隔离与回房重开。两名角色的专属机制、遗物在正式窗口的联动和完整敌人阵容仍需验收。其余目标按下表实测。
+**现有基线**　按 [README](../README.md) 在 Windows 执行 `.\scripts\build.ps1 -TestsOnly`。B01 至 B06 已有测试。[内容联调](../tests/content_battle_tests.cpp)和[会话测试](../tests/session_tests.cpp)覆盖维修、遗物叠加、队友隔离与回房重开。窗口已验证工程师和研究员单人显示、同机双人切换与重开。研究员催化牌和完整敌人阵容仍待接入。其余目标按下表实测。
 
 | 编号 | 输入与操作 | 通过标准 |
 | --- | --- | --- |
