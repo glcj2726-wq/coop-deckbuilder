@@ -18,6 +18,7 @@ struct PlayerProgress {
 
 struct TrainCondition {
     int current = 12, maximum = 12;
+    int openingShield = 0; // This encounter only, before start-of-battle relics.
 };
 
 struct Seat {

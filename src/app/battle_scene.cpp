@@ -95,6 +95,7 @@ class BattleScene final : public SessionBattleScene {
     std::vector<std::pair<Id, app::Request>> requests_;
     std::vector<app::Update> deliveries_;
     std::function<void()> returnToRoom_;
+    std::function<void(Result)> onFinished_;
     std::optional<Id> selected_;
     bool reading_ = false;
     bool failed_ = false;
@@ -338,7 +339,18 @@ class BattleScene final : public SessionBattleScene {
         text(health+"列车 "+to_string(result.durability),485,455,18);
         text(local_ ? "种子 "+to_string(local_->seed) : "战斗 "+to_string(v.battleId),485,495,15);
         if (local_) cockpit::lever(hud_,skin_,"重新开始",true,[this]{ restart(); });
-        else cockpit::lever(hud_,skin_,"返回房间",true,returnToRoom_);
+        else if (returnToRoom_) cockpit::lever(hud_,skin_,"返回房间",true,returnToRoom_);
+        else cockpit::lever(hud_,skin_,result.outcome == Outcome::Victory ? "继续冒险" : "结束冒险",
+                            static_cast<bool>(onFinished_),[this]{ finishAdventure(); });
+    }
+
+    void finishAdventure() {
+        if (!onFinished_ || !active().result) return;
+        // Consume the callback before redrawing. The caller may replace this scene immediately.
+        auto finish = std::exchange(onFinished_, {});
+        auto result = *active().result;
+        render();
+        finish(std::move(result));
     }
 
     // Page backwards from the latest entry. Only the oldest page may be short.
@@ -375,15 +387,31 @@ public:
         return true;
     }
 
-    void launchLocal(const LocalBattleOptions& options) {
-        local_ = options;
+    void createHost(Id playerId, bool coop) {
         host_ = std::make_unique<app::BattleHost>(
             [this](app::Update u) { deliveries_.push_back(std::move(u)); });
         const auto add = [this](std::size_t i, Id id) {
             addEndpoint(i, id, [this, id](app::Request r) { requests_.emplace_back(id, std::move(r)); });
         };
-        add(0, 1);
-        if (options.coopDemo) add(1, 2);
+        add(0, playerId);
+        if (coop) add(1, 2);
+    }
+
+    bool launchAdventure(app::Seat seat, app::TrainCondition train, std::uint32_t seed,
+                         std::function<void(Result)> onFinished) {
+        createHost(seat.playerId, false);
+        onFinished_ = std::move(onFinished);
+        const auto playerId = seat.playerId;
+        if (host_->start(playerId, {std::move(seat)}, seed, train) != battle::Error::None)
+            return false;
+        drainDeliveries(host_->battleId());
+        scheduleUpdate();
+        return active().session->view().has_value();
+    }
+
+    void launchLocal(const LocalBattleOptions& options) {
+        local_ = options;
+        createHost(1, options.coopDemo);
         restart();
         scheduleUpdate();
     }
@@ -396,11 +424,11 @@ public:
     }
 
     bool enter(Id confirmedBattle, const app::Update& opening) override {
-        return !local_ && active().session->enter(confirmedBattle, opening);
+        return !host_ && active().session->enter(confirmedBattle, opening);
     }
 
     bool receive(const app::Update& update) override {
-        if (local_) return false;
+        if (host_) return false;
         auto& session = *active().session;
         const bool wasWaiting = session.waiting();
         const bool accepted = session.receive(update);
@@ -413,6 +441,16 @@ public:
 cocos2d::Scene* createBattleScene(const LocalBattleOptions& options) {
     auto* scene = BattleScene::create();
     if (scene) scene->launchLocal(options);
+    return scene;
+}
+
+cocos2d::Scene* createAdventureBattleScene(
+    app::Seat seat, app::TrainCondition train, std::uint32_t seed,
+    std::function<void(battle::Result)> onFinished) {
+    if (!onFinished) return nullptr;
+    auto* scene = BattleScene::create();
+    if (!scene || !scene->launchAdventure(std::move(seat), train, seed, std::move(onFinished)))
+        return nullptr;
     return scene;
 }
 
