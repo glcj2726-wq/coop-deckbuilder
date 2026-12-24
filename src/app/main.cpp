@@ -1,4 +1,5 @@
 #include "battle_scene.h"
+#include "menu_scene.h"
 #include <sstream>
 
 namespace {
@@ -9,14 +10,19 @@ public:
         std::wstring arg;
         while (input >> arg) {
             if (arg == L"--large") large_ = true;
-            if (arg == L"--seed") input >> battle_.seed;
-            if (arg == L"--researcher") battle_.roleId = 2;
-            if (arg == L"--coop-demo") battle_.coopDemo = true;
-            if (arg == L"--demo-relics") battle_.demoRelics = true;
+            else {
+                if (arg == L"--seed") input >> battle_.seed;
+                else if (arg == L"--researcher") battle_.roleId = 2;
+                else if (arg == L"--coop-demo") battle_.coopDemo = true;
+                else if (arg == L"--demo-relics") battle_.demoRelics = true;
+                else if (arg != L"--battle") continue;
+                direct_ = true;
+            }
         }
     }
 private:
     bool large_ = false;
+    bool direct_ = false;
     LocalBattleOptions battle_;
     void initGLContextAttrs() override {
         GLContextAttrs attrs{8, 8, 8, 8, 24, 8, 0};
@@ -33,7 +39,7 @@ private:
         director->setOpenGLView(view);
         director->setDisplayStats(false);
         view->setDesignResolutionSize(960, 540, ResolutionPolicy::SHOW_ALL);
-        auto* scene = createBattleScene(battle_);
+        auto* scene = direct_ ? createBattleScene(battle_) : createMenuScene();
         if (!scene) return false;
         director->runWithScene(scene);
         return true;

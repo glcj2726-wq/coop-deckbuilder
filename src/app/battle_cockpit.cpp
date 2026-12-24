@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <utility>
 
 namespace cockpit {
@@ -154,6 +155,13 @@ void croppedArt(Node* parent, const string& path, Vec2 center, Size size) {
     parent->addChild(sprite);
 }
 } // namespace
+
+std::string cardArt(battle::Id id) {
+    static const char* files[] = {"", "01-shot", "02-cannon", "03-guard",
+                                  "04-brace", "05-gas", "06-cover", "07-corrosion"};
+    if (!id || id >= std::size(files)) return {};
+    return std::string("train/cards/")+files[id]+".png";
+}
 
 std::string roleName(std::optional<battle::Id> role) {
     if (role == 1 || role == 2) return content::roleLabel(content::roleFromId(*role)).name;
