@@ -9,13 +9,14 @@ target_include_directories(battle_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(battle_core PUBLIC cxx_std_17)
 
 add_subdirectory(src/content)
-add_subdirectory(src/network)
 
 add_library(game_adventure STATIC src/adventure/raider_behavior.cpp src/adventure/raider_behavior.h)
 target_link_libraries(game_adventure PUBLIC battle_core)
 
 add_library(battle_session STATIC src/app/battle_session.cpp src/app/battle_session.h)
 target_link_libraries(battle_session PUBLIC game_adventure game_content)
+
+add_subdirectory(src/network)
 
 if(BUILD_TESTING)
     add_executable(session_demo tests/session_demo.cpp)
@@ -24,9 +25,12 @@ if(BUILD_TESTING)
 
     add_executable(session_tests tests/session_tests.cpp)
     target_link_libraries(session_tests PRIVATE battle_session)
-    foreach(case IN ITEMS start order targeting repair delivery rematch finish_race loadouts carry retry)
+    foreach(case IN ITEMS start order targeting repair delivery rematch finish_race loadouts carry retry adventure_entry)
         add_test(NAME session.${case} COMMAND session_tests ${case})
     endforeach()
+
+    add_executable(dynamic_balance tests/dynamic_balance.cpp)
+    target_link_libraries(dynamic_balance PRIVATE game_adventure game_content)
 
     add_executable(adventure_tests tests/adventure_tests.cpp)
     target_link_libraries(adventure_tests PRIVATE game_adventure game_content)
@@ -47,7 +51,8 @@ if(BUILD_TESTING)
     target_link_libraries(battle_tests PRIVATE battle_core)
     foreach(case IN ITEMS scenario setup instances rejection piles shields lethal replay
                           roster player_id invalid_player coop coop_privacy coop_outcomes coop_rollback
-                          ability_timing ability_team ability_stop ability_rollback)
+                          ability_timing ability_team ability_stop ability_rollback
+                          catalyst_play catalyst_reject catalyst_limits catalyst_team catalyst_rollback)
         add_test(NAME battle.${case} COMMAND battle_tests ${case})
     endforeach()
 endif()
@@ -65,7 +70,9 @@ if(BUILD_GAME)
     include(CocosBuildSet)
     add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
 
-    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp src/app/battle_scene.cpp src/app/battle_cockpit.cpp
+    add_executable(CoopDeckbuilder WIN32
+        src/app/main.cpp src/app/menu_scene.cpp src/app/battle_scene.cpp
+        src/app/battle_cockpit.cpp src/app/battle_effects.cpp
         src/network/game_room.cpp src/network/lobby_scene.cpp)
     target_compile_features(CoopDeckbuilder PRIVATE cxx_std_17)
     target_link_libraries(CoopDeckbuilder PRIVATE shared_ui battle_session network)
@@ -76,9 +83,10 @@ if(BUILD_GAME)
     target_include_directories(shared_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(shared_ui PUBLIC cocos2d)
     target_compile_options(shared_ui PRIVATE /utf-8)
-    set_source_files_properties(src/app/main.cpp src/app/battle_scene.cpp src/app/battle_cockpit.cpp
+    set_source_files_properties(src/app/main.cpp src/app/menu_scene.cpp src/app/battle_scene.cpp
+        src/app/battle_cockpit.cpp src/app/battle_effects.cpp
         PROPERTIES COMPILE_OPTIONS "/utf-8")
-    # Network sources follow the course CP936 format. Cocos labels consume UTF-8.
+    # Network UI sources follow the course CP936 format. Cocos labels consume UTF-8.
     set_source_files_properties(src/network/game_room.cpp src/network/lobby_scene.cpp
         PROPERTIES COMPILE_OPTIONS "/source-charset:.936;/execution-charset:utf-8")
     # Both executables share the configuration's output directory.

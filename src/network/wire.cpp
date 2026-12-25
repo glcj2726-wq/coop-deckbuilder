@@ -83,7 +83,7 @@ class Wire {
     void field(battle::Unit& u) { fields(u.actor, u.health, u.shield, u.poison); }
     void field(battle::Card& c) { fields(c.definition, c.instance); }
     void field(battle::Effect& e) {
-        enumeration(e.type, battle::EffectType::Poison);
+        enumeration(e.type, battle::EffectType::Detonate);
         enumeration(e.recipient, battle::Recipient::Train);
         field(e.amount);
     }
@@ -126,7 +126,7 @@ class Wire {
     }
     void field(app::Update& u) {
         fields(u.battleId, u.recipient, u.requestId);
-        enumeration(u.reply.error, battle::Error::InvalidAbilityPlan);
+        enumeration(u.reply.error, battle::Error::ConditionNotMet);
         fields(u.reply.state, u.reply.events, u.reply.result, u.reselect);
     }
 

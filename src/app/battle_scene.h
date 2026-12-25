@@ -11,6 +11,12 @@ struct LocalBattleOptions {
 
 cocos2d::Scene* createBattleScene(const LocalBattleOptions& options);
 
+// The adventure owns progression. Invalid setup or an empty callback returns nullptr.
+// The result is delivered once on the game thread after the player confirms it.
+cocos2d::Scene* createAdventureBattleScene(
+    app::Seat seat, app::TrainCondition train, std::uint32_t seed,
+    std::function<void(battle::Result)> onFinished);
+
 // The room owns transport. Call the scene on the Cocos thread while it is alive.
 class SessionBattleScene : public railui::TrainStage {
 public:

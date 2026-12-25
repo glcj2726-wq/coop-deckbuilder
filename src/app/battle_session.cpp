@@ -95,7 +95,7 @@ BattleHost::BattleHost(Deliver deliver, Starter starter)
 Error BattleHost::start(Id local, std::vector<Seat> seats, std::uint32_t seed,
                         TrainCondition train) {
     if (fight_) return Error::AlreadyStarted;
-    if (seats.empty() || seats.size() > 2 || last_ == std::numeric_limits<Id>::max() ||
+    if (train.openingShield < 0 || seats.empty() || seats.size() > 2 || last_ == std::numeric_limits<Id>::max() ||
         std::none_of(seats.begin(), seats.end(), [local](const Seat& s) { return s.playerId == local; }))
         return Error::InvalidSetup;
     if (seats.size() == 2) {
@@ -106,7 +106,7 @@ Error BattleHost::start(Id local, std::vector<Seat> seats, std::uint32_t seed,
     battle::Setup setup;
     setup.battleId = last_ + 1;
     setup.seed = seed;
-    setup.train = {{battle::Kind::Train, 1}, train.current};
+    setup.train = {{battle::Kind::Train, 1}, train.current, train.openingShield};
     setup.maxTrainDurability = train.maximum;
     setup.definitions = content::catalog().definitions;
     try {

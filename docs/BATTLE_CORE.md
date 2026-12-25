@@ -10,7 +10,7 @@
 
 - 第 4、7 节的 8 张牌和两轮固定意图来自 [battle_tests.cpp](../tests/battle_tests.cpp)。这些数据用于复验基础结算。
 - [内容目录](../src/content/catalog.cpp) 提供工程师和研究员，每人 10 张初始牌。可在 [adventure_tests.cpp](../tests/adventure_tests.cpp) 查看两名角色分别对战动态掠夺者的例子。
-- `Setup.players` 接受一或两名玩家。[本地双人示例](../tests/battle_tests.cpp)覆盖交替出牌、个人视图和全队胜负。[本地会话](../src/app/battle_session.h)通过[内容适配器](../src/content/battle_adapter.h)执行工程师维修和三件遗物的规则。主干尚未接入章节、联机传输与双人界面。
+- `Setup.players` 接受一或两名玩家。[本地双人示例](../tests/battle_tests.cpp)覆盖交替出牌、个人视图和全队胜负。[本地会话](../src/app/battle_session.h)通过[内容适配器](../src/content/battle_adapter.h)执行工程师维修和三件遗物的规则。[主干战斗界面](../src/app/battle_scene.cpp)支持单人和同机双人演示。完整章节和 TCP 联机仍待接入主干。
 
 ## 2. 各模块交接什么（含后续目标）
 

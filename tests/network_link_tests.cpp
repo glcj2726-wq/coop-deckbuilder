@@ -136,4 +136,47 @@ int main() {
         server.leave();
         client.leave();
     }
+
+    // A rejected play keeps the version and lets the same player act again.
+    toHost.clear();
+    toGuest.clear();
+    room.returnToLobby();
+    check(room.apply(Seat::Guest, 'r').empty() && room.apply(Seat::Host, 'r').empty());
+    check(room.apply(Seat::Host, 's').empty());
+    a.emplace(1, [&](app::Request r){ server.submit(r); }, [](auto&){});
+    b.emplace(2, [&](app::Request r){ client.submit(r); }, [](auto&){});
+    check(server.start(room));
+    server.pump();
+    sync();
+    {
+        const auto& probe = b->view()->hand.front();
+        const auto invalidTarget = probe.choices.empty()
+            ? b->view()->enemy.actor
+            : b->view()->player.actor;
+        check(b->play(probe.card.instance, invalidTarget));
+        toHost.clear();
+        client.pump();
+        check(toHost.size() == 1);
+        server.receive(toHost.front());
+        server.pump();
+        check(toGuest.size() == 1);
+        const auto rejected = decodeUpdate(toGuest.front().substr(7)).value();
+        check(rejected.reply.error == battle::Error::InvalidTarget &&
+              !rejected.reply.state && rejected.reply.events.empty() && !rejected.reply.result);
+        sync();
+        check(!b->waiting() && b->view()->version == 1 && a->view()->version == 1);
+
+        check(b->endTurn());
+        toHost.clear();
+        client.pump();
+        check(toHost.size() == 1);
+        const auto retry = decodeRequest(toHost.front().substr(5)).value();
+        check(retry.requestId == 2 && retry.expectedVersion == 1 && !retry.card);
+        server.receive(toHost.front());
+        server.pump();
+        sync();
+        check(!b->waiting() && b->view()->version == 2 && a->view()->version == 2);
+    }
+    server.leave();
+    client.leave();
 }

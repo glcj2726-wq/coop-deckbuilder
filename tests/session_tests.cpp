@@ -169,6 +169,114 @@ void carry() {
     CHECK(r.eng.view().energy == 3 && r.res.view().energy == 3);
 }
 
+void adventureEntry() {
+    using content::Relic;
+    constexpr Id id = 73;
+    const Seat initial{id, 1, {Relic::Amplifier}};
+    Client c{id};
+    std::vector<Update> inbox;
+    BattleHost host([&](Update u) { inbox.push_back(std::move(u)); },
+        [](content::Role role, Id playerId) {
+            auto starter = content::catalog().starter(role, playerId);
+            if (role == content::Role::Engineer)
+                starter.preset = std::vector<Id>{2, 4, 3, 4, 6, 5, 1, 3, 1, 4};
+            return starter;
+        });
+    const auto deliver = [&](bool opening) {
+        CHECK(inbox.size() == 1 && inbox.front().recipient == id);
+        CHECK(opening ? c.session.enter(host.battleId(), inbox.front()) : c.session.receive(inbox.front()));
+        inbox.clear();
+    };
+    const auto start = [&](const Seat& seat, TrainCondition train) {
+        c.session.leave();
+        host.leave();
+        CHECK(host.start(id, {seat}, 2026, train) == Error::None);
+        deliver(true);
+    };
+    const auto apply = [&] {
+        CHECK(host.apply(id, c.sent.back()));
+        deliver(false);
+    };
+    const auto end = [&] {
+        CHECK(c.session.endTurn());
+        apply();
+    };
+    const auto play = [&](Id definition) {
+        const auto& hand = c.view().hand;
+        const auto card = std::find_if(hand.begin(), hand.end(), [definition](const auto& value) {
+            return value.card.definition == definition;
+        });
+        CHECK(card != hand.end());
+        CHECK(c.session.play(card->card.instance, card->choices.empty() ? std::nullopt :
+                             std::optional<battle::Actor>{card->choices.front()}));
+        apply();
+    };
+
+    CHECK(host.start(id, {initial}, 2026, {8, 12, -1}) == Error::InvalidSetup);
+    CHECK(!host.battleId() && inbox.empty());
+    start(initial, {});
+    CHECK(host.battleId() == 1 && c.view().player.health == 14 && c.view().train.shield == 0);
+    CHECK(c.view().hand.size() + c.view().drawCount == 10);
+    play(2);
+    play(4);
+    end();
+    play(6);
+    play(5);
+    end();
+    CHECK(c.view().enemy.health == 5);
+    play(1);
+    CHECK(c.last().reply.result);
+    const auto result = *c.last().reply.result;
+    CHECK(result.outcome == battle::Outcome::Victory);
+    CHECK(result.healthByPlayer.at(id) == 5 && result.durability == 8);
+
+    auto deck = content::catalog().characters.at(content::Role::Engineer).deck;
+    deck.push_back(4);
+    Seat next{id, 1, initial.equipment, PlayerProgress{result.healthByPlayer.at(id), deck}};
+    for (int hp : {12, result.durability}) {
+        if (hp == result.durability) next.progress->deck.push_back(1);
+        start(next, {hp, 12, 10});
+        const auto& v = c.view();
+        CHECK(v.player.actor.id == id && v.player.health == 5 && v.roleId == 1);
+        CHECK(v.train.health == hp && v.maxTrainDurability == 12 && v.train.shield == 10);
+        CHECK(v.relicIds == std::vector<Id>{static_cast<Id>(Relic::Amplifier)});
+        CHECK(v.parts == 0 && v.pendingTrainShield == 0);
+        CHECK(v.hand.size() + v.drawCount == next.progress->deck.size());
+        CHECK(v.intent && v.intent->damage == 10 && v.intent->target == train);
+        end();
+        CHECK(c.view().round == 2 && c.view().train.shield == 0 && c.view().train.health == hp);
+    }
+
+    // A player's saved deck is authoritative, including duplicate rewards.
+    // Drawing three hands reaches every card before the first reshuffle.
+    next.progress->health = 14;
+    auto expected = next.progress->deck;
+    std::sort(expected.begin(), expected.end());
+    start(next, {8, 12, 10});
+    std::vector<Id> actual;
+    for (int round = 1; round <= 3; ++round) {
+        CHECK(c.view().round == round && c.view().hand.size() == 4);
+        for (const auto& card : c.view().hand) actual.push_back(card.card.definition);
+        if (round < 3) end();
+    }
+    std::sort(actual.begin(), actual.end());
+    CHECK(actual == expected);
+
+    next.equipment = {Relic::Armor};
+    start(next, {8, 12, 10});
+    CHECK(c.view().train.shield == 16);
+    end();
+    CHECK(c.view().round == 2 && c.view().train.health == 8 && !c.view().train.shield);
+    CHECK(std::any_of(c.last().reply.events.begin(), c.last().reply.events.end(), [](const auto& event) {
+        return event.type == EventType::Shield && event.target == train && event.before == 6 && !event.after;
+    }));
+    start(next, {8, 12, 4});
+    CHECK(c.view().train.shield == 10);
+    start({id, 1}, {12, 12});
+    CHECK(!c.view().train.shield && c.view().relicIds.empty() && c.view().player.health == 14);
+    CHECK(c.view().hand.size() + c.view().drawCount == 10 && c.view().train.health == 12);
+}
+
 void retry() {
     Room r;
     const Seat e{engineer, 1, {Relic::Armor}};
@@ -376,6 +484,7 @@ void rematch() {
 
 int main(int argc, char** argv) {
     const std::map<std::string, void(*)()> cases{
+        {"adventure_entry", adventureEntry},
         {"loadouts", loadouts}, {"carry", carry}, {"retry", retry},
         {"start", start}, {"order", order}, {"targeting", targeting},
         {"repair", repair}, {"delivery", delivery}, {"rematch", rematch}, {"finish_race", finishRace}};

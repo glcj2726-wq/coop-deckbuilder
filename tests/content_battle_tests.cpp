@@ -99,6 +99,50 @@ void repair() {
     CHECK(ok(restart.start(s)).parts == 0);
 }
 
+void carryOver() {
+    auto p = makeStarter(a.playerId, 1);
+    p.unit.health = 6;
+    p.deck.push_back(7);
+    std::rotate(p.deck.begin(), p.deck.end() - 1, p.deck.end());
+    const auto saved = p.deck;
+    const int life = p.unit.health;
+    content::bindAbilities(p, 1, {Relic::Armor});
+    CHECK(p.deck == saved && p.unit.health == life);
+    p.preset = saved; // Core validates the entire multiset, then deals the reward first.
+    Battle next;
+    const auto v = ok(next.start(setup({p})));
+    CHECK(v.player.health == life && v.train.shield == 6);
+    CHECK(v.hand.size() == 4 && v.drawCount + v.hand.size() == saved.size());
+    for (std::size_t i = 0; i < v.hand.size(); ++i)
+        CHECK(v.hand[i].card.definition == saved[i]);
+}
+
+void repairCapAndReset() {
+    auto p = makeStarter(a.playerId, 1);
+    hand(p, {4, 4, 4, 1});
+    auto s = setup({p});
+    s.train.health = 10;
+    for (int left : {1, 2}) {
+        Battle previous;
+        auto first = s;
+        first.enemy.health = 5;
+        ok(previous.start(first));
+        for (int i = 0; i < left; ++i) ok(play(previous, a, 4));
+        const auto win = play(previous, a, 1);
+        CHECK(win.result && win.result->outcome == Outcome::Victory);
+        CHECK(ok(win).parts == left);
+        Battle next;
+        CHECK(ok(next.start(s)).parts == 0);
+        for (int i = 1; i <= 2; ++i) CHECK(ok(play(next, a, 4)).parts == i);
+        const auto last = play(next, a, 4);
+        const auto v = ok(last);
+        CHECK(v.train.health == 12 && v.parts == 0);
+        CHECK(std::count_if(last.events.begin(), last.events.end(), [](const Event& e) {
+            return e.type == EventType::Health && e.target == train && e.before == 10 && e.after == 12;
+        }) == 1);
+    }
+}
+
 void isolation() {
     auto s = setup({makeStarter(a.playerId, 1, {Relic::Amplifier}),
                     makeStarter(b.playerId, 2, {Relic::Amplifier})});
@@ -144,6 +188,8 @@ int main(int argc, char** argv) {
         CHECK(argc == 2);
         const std::string name = argv[1];
         if (name == "binding") binding();
+        else if (name == "carry") carryOver();
+        else if (name == "cap_reset") repairCapAndReset();
         else if (name == "repair") repair();
         else if (name == "isolation") isolation();
         else if (name == "batteries") batteries();

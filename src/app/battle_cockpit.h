@@ -4,14 +4,16 @@
 #include "core/battle.h"
 
 namespace cockpit {
+std::string cardArt(battle::Id id);
 std::string roleName(std::optional<battle::Id> role);
 std::string actorName(const battle::View& view, battle::Actor actor);
 std::string relicName(battle::Id id);
 
-void status(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view, int enemyMax);
+void status(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view, int enemyMax, const battle::View* previous = nullptr);
 void turn(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view);
-void instruments(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view);
-void handCard(cocos2d::Node* hud, const railui::Skin& skin, const railui::CardData& card,
+void instruments(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view,
+                 const battle::View* previous = nullptr);
+cocos2d::Node* handCard(cocos2d::Node* hud, const railui::Skin& skin, const railui::CardData& card,
               cocos2d::Vec2 center, float angle, bool enabled, bool selected, railui::Click click);
 void lever(cocos2d::Node* hud, const railui::Skin& skin, const std::string& caption,
            bool enabled, railui::Click click);
