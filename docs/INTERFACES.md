@@ -81,6 +81,15 @@ auto reply = fight.start(setup);
 
 [组合牌测试 `lethal`](../tests/battle_tests.cpp) 预览为 `Damage(SelectedEnemy, 5)` → `Shield(Train, 6)`。用这张 1 费牌攻击无盾敌人时，两种情况都先收到 `PlayAccepted → Energy → Discarded → Health`。敌人原有 6 血时接着收到 `Shield → Played`，原有 5 血时则收到 `PhaseChanged → Finished`，列车不加盾。
 
+### 毒素催化
+
+[核心接口](../src/core/battle.h)已支持主动催化。正式牌和[内容适配器](../src/content/battle_adapter.cpp)的接入见 [#7](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-8056490628)。[核心测试](../tests/battle_tests.cpp)使用临时牌和能力替身。
+
+- 催化牌只能有一个效果，类型为 `EffectType::Detonate`，目标为 `Recipient::SelectedEnemy`。在当前出牌者的 `PlayerAbility::catalyst(const Unit&)` 中调用 `Loadout::catalyst(enemy)`。保留空结果，合法请求映射为 `AbilityChange::Detonate`，目标不变，遗物来源留空。不能通过被动 `onEvent` 触发。
+- 牌定义和请求的 `amount` 都填每层伤害，两者须一致。`CardView.effects` 和 `playedEffects` 给出清毒前计算的总伤害，展示时不再乘毒层。每层 2 点时，6 层毒、4 点盾会清空毒和盾，再扣 8 点生命。
+- 核心先检查行动阶段、手牌归属、能量和目标。零毒、缺少能力或能力拒绝时返回 `ConditionNotMet`，非法请求或回调异常返回 `InvalidAbilityPlan`。失败不扣费、不移牌、不推进版本。
+- [联机分支 #17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17#issuecomment-8056490970) 仍需支持 `EffectType::Detonate` 和 `Error::ConditionNotMet` 的编解码。用手牌预览和拒绝回执分别验证往返，并保留越界检查。
+
 ## 已实现 · 敌人意图
 
 每场从两种来源中选一种。旧配置继续用非空的 `Setup.intents` 循环表。接入策略时清空表，通过 `Setup.makeEnemyBehavior` 提供工厂。每次开局由工厂新建一个对象，战斗持有它，后续回合复用。下面的零伤害替身只演示接线，假设 `setup` 已填好玩家、牌组、列车和敌人等其他字段。

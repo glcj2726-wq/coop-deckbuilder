@@ -17,7 +17,7 @@
 | [战斗界面](src/app/battle_scene.cpp) | 单人按所选角色显示车上人物。同机双人时工程师和研究员同时在车上，切换视角不换站位。[战斗动效](src/app/battle_effects.cpp)根据战斗回执展示命中、护盾、维修和中毒。`shared_ui` 提供七个 `railui` 组件，可用于房间、选牌与奖励页面 | [组件用法与独立样例](src/app/ui/README.md) |
 | [战斗核心](src/core/battle.h) | 单人和本地双人回合、意图预告、团队战果、个人视图与事件过滤、能力请求执行与失败回滚 | [单场规则与回滚](tests/battle_tests.cpp) |
 | [角色与卡牌](src/content/README.md) | 工程师、研究员、7 种牌、两套初始牌组。`Loadout` 按实际牌效判断护车和施毒，可独立生成效果请求 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
-| [本地战斗会话](src/app/battle_session.h) | `BattleHost` 组装单人或双人战斗，按玩家分发个人战况。支持工程师维修、三种遗物及调用方传入的跨战生命和牌组。研究员的毒素催化仍未进牌池 | [会话示例](tests/session_demo.cpp) · [角色与遗物联调](tests/content_battle_tests.cpp) |
+| [本地战斗会话](src/app/battle_session.h) | `BattleHost` 组装单人或双人战斗，按玩家分发个人战况。支持工程师维修、三种遗物及调用方传入的跨战生命和牌组。[毒素催化](docs/INTERFACES.md)已通过核心测试，研究员的正式卡牌和角色适配尚未接入，游戏内暂时抽不到 | [会话示例](tests/session_demo.cpp) · [角色与遗物联调](tests/content_battle_tests.cpp) |
 | [冒险与敌人](src/adventure/README.md) | 掠夺者按车况选招，双人战斗中优先攻击生命最低的玩家，同血按开局顺序取首位 | [单人及双人掠夺者测试](tests/adventure_tests.cpp) |
 
 **冒险与联机**　[单场冒险入口](src/app/battle_scene.h)已支持传入列车开局护盾，玩家确认结算后回传一次战果。[两战试玩](https://github.com/glcj2726-wq/coop-deckbuilder/issues/30)的选牌和站点尚未接到主菜单。[局域网房间与 TCP 战斗](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17)仍在分支上，双设备联调待完成。分工见 [AGENTS.md](AGENTS.md)。
