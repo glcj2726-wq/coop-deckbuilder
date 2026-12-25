@@ -175,7 +175,13 @@ void adventureEntry() {
     const Seat initial{id, 1, {Relic::Amplifier}};
     Client c{id};
     std::vector<Update> inbox;
-    BattleHost host([&](Update u) { inbox.push_back(std::move(u)); });
+    BattleHost host([&](Update u) { inbox.push_back(std::move(u)); },
+        [](content::Role role, Id playerId) {
+            auto starter = content::catalog().starter(role, playerId);
+            if (role == content::Role::Engineer)
+                starter.preset = std::vector<Id>{2, 4, 3, 4, 6, 5, 1, 3, 1, 4};
+            return starter;
+        });
     const auto deliver = [&](bool opening) {
         CHECK(inbox.size() == 1 && inbox.front().recipient == id);
         CHECK(opening ? c.session.enter(host.battleId(), inbox.front()) : c.session.receive(inbox.front()));

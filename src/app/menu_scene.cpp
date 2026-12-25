@@ -235,7 +235,7 @@ private:
         page("depot",[this]{ home(); });
         plaque(this,169,111,622,318);
         caption(this,"双人合作",480,165,30);
-        caption(this,"局域网房间尚未开放，可在这台电脑上体验双人战斗。",480,225,18,ivory);
+        caption(this,"局域网房间请用 CoopDeckbuilder.exe --lan 打开。",480,225,18,ivory);
         caption(this,"点击「换视角」，轮流操作工程师和研究员。",480,264,18,ivory);
         caption(this,"两人都结束回合后，掠夺者才会行动。",480,297,17,ivory);
         auto* demo = GameButton::create({246,52},"开始同机双人演示",[] {
