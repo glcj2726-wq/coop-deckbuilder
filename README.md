@@ -6,7 +6,7 @@
 
 ## 当前进度
 
-启动 `CoopDeckbuilder` 后点「单人护送」，选择工程师或研究员。点「查看初始牌组」可查看牌名、数量、能量和效果，返回后保留选角。「开始护送」进入一场对掠夺者的战斗。胜败后可按原种子重开或返回主菜单。「双人合作」提供同机双人演示，点「换视角」轮流操作。局域网房间可通过 `CoopDeckbuilder.exe --lan` 或 [scripts/lan.cmd](scripts/lan.cmd) 打开。
+启动 `CoopDeckbuilder` 后点「单人护送」，选择工程师或研究员。点「查看初始牌组」可查看牌名、数量、能量和效果，返回后保留选角。「开始护送」进入两战冒险。首战胜利后选一张牌，再选维修站或补给站。第二战获胜或任一战失败后，可保留角色重新护送或返回主菜单。「双人合作」提供同机双人演示，点「换视角」轮流操作。局域网房间可通过 `CoopDeckbuilder.exe --lan` 或 [scripts/lan.cmd](scripts/lan.cmd) 打开。
 
 **直达战斗**  用 `--battle` 直接体验工程师，`--researcher` 体验研究员，`--coop-demo` 启动同机演示。`--seed` 或 `--demo-relics` 也可直接开战，后者为演示配置遗物。单独传 `--large` 仍从主菜单开始。
 
@@ -22,7 +22,7 @@
 
 **双人联机**　构建游戏后运行 [scripts/lan.cmd](scripts/lan.cmd) 或 `CoopDeckbuilder.exe --lan`。本机可用 `scripts\lan.cmd --pair` 打开两个窗口，分别创建和加入房间。房间、选角和战斗已通过 TCP 接通，双设备验收见 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15)。完整单人章节仍待接入。分工见 [AGENTS.md](AGENTS.md)。
 
-**冒险与联机**　[单场冒险入口](src/app/battle_scene.h)已支持传入列车开局护盾，玩家确认结算后回传一次战果。[两战试玩](https://github.com/glcj2726-wq/coop-deckbuilder/issues/30)的选牌和站点尚未接到主菜单。[局域网房间与 TCP 战斗](docs/NETWORK.md)已接入图形界面，双设备联调待完成。
+**冒险与联机**　[单场冒险入口](src/app/battle_scene.h)已支持传入列车开局护盾，玩家确认结算后回传一次战果。[两战试玩](https://github.com/glcj2726-wq/coop-deckbuilder/issues/30)已接入主菜单，`--battle` 仍直达单场调试。[局域网房间与 TCP 战斗](docs/NETWORK.md)已接入图形界面，双设备联调待完成。
 
 **主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。[动态掠夺者实验](src/content/DYNAMIC_BALANCE.md)另有 76 组对照数据，换牌仅用于模拟，未改正式牌组。
 
@@ -36,7 +36,7 @@
 .\scripts\build.ps1 -TestsOnly
 ```
 
-本次复验共 66 项 CTest 通过，含工具链 1 项、战斗 24 项、内容 17 项、冒险 7 项、会话 12 项、网络 5 项。图形界面另行实测。
+两战冒险与联机合并复验时，无界面和 Win32 Release 各通过 70 项 CTest。使用同一份 Release 程序实测了单人两条路线和本机双进程 TCP 联机，尚未验证两台设备间的连接。
 
 **双人房间**　运行 `CoopDeckbuilder.exe --lan` 建房或输入房主 IPv4 加入。详见[图形与控制台联调步骤](docs/NETWORK.md)。
 
