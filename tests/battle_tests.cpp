@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <iostream>
+#include <iterator>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -903,6 +905,283 @@ void attach(PlayerSetup& p, Hook hook) {
     p.makePlayerAbility = [hook] { return std::make_unique<TestAbility>(hook); };
 }
 
+// Synthetic definitions: the core never looks up a content card ID or a role.
+constexpr Id primer = 811, trigger = 907;
+
+struct CatalystStub final : PlayerAbility {
+    using Query = std::function<std::optional<AbilityRequest>(const Unit&)>;
+    Query query;
+    Hook observe;
+    CatalystStub(Query q, Hook h) : query(std::move(q)), observe(std::move(h)) {}
+
+    std::optional<AbilityRequest> catalyst(const Unit& target) const override {
+        return query(target);
+    }
+    AbilityPlan onEvent(const AbilityContext& c, const Event& event) const override {
+        return observe ? observe(c, event) : AbilityPlan{c.parts, {}};
+    }
+};
+
+AbilityRequest detonate(const Unit& target) {
+    return {Change::Detonate, target.actor, 2};
+}
+
+Setup catalystFixture(CatalystStub::Query query = detonate, Hook observe = {}) {
+    auto s = example();
+    s.definitions[primer] = {1, {{EffectType::Poison, Recipient::SelectedEnemy, 6}}};
+    s.definitions[trigger] = {1, {{EffectType::Detonate, Recipient::SelectedEnemy, 2}}};
+    auto& p = s.players.front();
+    p.deck = {primer, trigger, primer, trigger};
+    p.preset = p.deck;
+    p.makePlayerAbility = [query, observe] { return std::make_unique<CatalystStub>(query, observe); };
+    return s;
+}
+
+void catalystPlay() {
+    int calls = 0;
+    auto s = catalystFixture(detonate, [&](const AbilityContext& c, const Event& e) {
+        if (e.type == EventType::Played && e.card->definition == trigger) {
+            ++calls;
+            CHECK(!c.enemy.poison && !c.enemy.shield && c.enemy.health == 20);
+            sameEffects(c.playedEffects, {{EffectType::Detonate, Recipient::SelectedEnemy, 12}});
+        }
+        return AbilityPlan{c.parts, {}};
+    });
+    s.enemy.shield = 4;
+    Battle b;
+    const auto open = ok(b.start(s));
+    const auto card = open.hand[1].card;
+    const auto stacks = ok(b.play(me, open.hand[0].card.instance, enemy));
+    CHECK(stacks.enemy.poison == 6 && stacks.hand[0].choices == std::vector<Actor>{enemy});
+    CHECK(open.hand[1].effects[0].amount == 0 && stacks.hand[0].effects[0].amount == 12);
+    const auto r = b.play(me, card.instance, enemy);
+    const auto v = ok(r);
+    checkAccepted(r, player, card, enemy);
+    CHECK(v.version == stacks.version + 1 && v.energy == 1 && v.discardCount == 2);
+    CHECK(v.hand.size() == 2 && v.hand[1].effects[0].amount == 0);
+    CHECK(!v.enemy.poison && !v.enemy.shield && v.enemy.health == 20 && calls == 1);
+    const EventType order[] = {EventType::PlayAccepted, EventType::Energy, EventType::Discarded,
+        EventType::Poison, EventType::Shield, EventType::Health, EventType::Played};
+    CHECK(r.events.size() == std::size(order));
+    for (std::size_t i = 0; i < r.events.size(); ++i) {
+        const auto& event = r.events[i];
+        CHECK(event.type == order[i] && event.source == player);
+        CHECK(event.card && event.card->instance == card.instance && event.card->definition == trigger);
+        CHECK(event.target == (i == 1 || i == 2 ? player : enemy));
+    }
+    CHECK(r.events[3].before == 6 && !r.events[3].after);
+    CHECK(r.events[4].before == 4 && !r.events[4].after);
+    CHECK(r.events[5].before == 28 && r.events[5].after == 20);
+    denied(b.play(me, card.instance, enemy), Error::NotInHand);
+    denied(b.play(me, v.hand.back().card.instance, enemy), Error::ConditionNotMet);
+    sameStep(r, b.replyFor(me, v.version).value());
+
+    // Later poison starts from zero and still ticks normally.
+    ok(b.play(me, v.hand.front().card.instance, enemy));
+    const auto next = ok(b.endTurn(me));
+    CHECK(next.enemy.health == 14 && next.enemy.poison == 5 && calls == 1);
+}
+
+void catalystReject() {
+    int queries = 0;
+    auto s = catalystFixture([&](const Unit& unit) {
+        ++queries;
+        return detonate(unit);
+    });
+    Battle b;
+    const auto start = b.start(s);
+    const auto v = ok(start);
+    const auto id = v.hand[1].card.instance;
+    denied(b.play(me, id, enemy), Error::ConditionNotMet);
+    sameStep(start, b.replyFor(me, v.version).value());
+    const auto ready = b.play(me, v.hand[0].card.instance, enemy);
+    denied(b.play(me, id), Error::InvalidTarget);
+    denied(b.play(me, id, train), Error::InvalidTarget);
+    denied(b.play(me, id, Actor{Kind::Enemy, 987}), Error::InvalidTarget);
+    denied(b.play(me, id, Actor{Kind::Player, enemy.id}), Error::InvalidTarget);
+    denied(b.play(me, 0, enemy), Error::NotInHand);
+    sameStep(ready, b.replyFor(me, ok(ready).version).value());
+    CHECK(!queries);
+    const auto accepted = b.play(me, id, enemy);
+    CHECK(ok(accepted).enemy.health == 16 && queries == 1);
+    CHECK(accepted.events.front().sequence == ready.events.back().sequence + 1);
+
+    s.definitions[primer].cost = 3;
+    Battle exhausted;
+    ok(exhausted.start(s));
+    const auto spent = exhausted.play(me, v.hand[0].card.instance, enemy);
+    denied(exhausted.play(me, id, enemy), Error::InsufficientEnergy);
+    sameStep(spent, exhausted.replyFor(me, ok(spent).version).value());
+    CHECK(queries == 1);
+
+    // With no adapter the fast path must also reject before mutating.
+    auto unbound = catalystFixture();
+    unbound.players.front().makePlayerAbility = {};
+    Battle plain;
+    ok(plain.start(unbound));
+    const auto prior = plain.play(me, v.hand[0].card.instance, enemy);
+    denied(plain.play(me, id, enemy), Error::ConditionNotMet);
+    sameStep(prior, plain.replyFor(me, ok(prior).version).value());
+
+    for (const auto& bad : std::vector<Definition>{
+             {1, {{EffectType::Detonate, Recipient::Train, 2}}},
+             {1, {{EffectType::Detonate, Recipient::SelectedEnemy, 0}}},
+             {1, {{EffectType::Poison, Recipient::SelectedEnemy, 1},
+                  {EffectType::Detonate, Recipient::SelectedEnemy, 2}}}}) {
+        auto invalid = catalystFixture();
+        invalid.definitions[trigger] = bad;
+        Battle idle;
+        denied(idle.start(invalid), Error::InvalidSetup);
+    }
+}
+
+void catalystLimits() {
+    const int limit = (std::numeric_limits<int>::max)();
+    // Exact absorption, excess shield, lethal through shield, saturated product.
+    for (int shield : {12, 18, 4, limit - 1}) {
+        auto s = catalystFixture();
+        s.enemy.shield = shield;
+        s.enemy.health = shield == 4 ? 8 : 28;
+        if (shield == limit - 1) s.definitions[primer].effects.front().amount = limit;
+        Battle b;
+        const auto v = ok(b.start(s));
+        const auto ready = ok(b.play(me, v.hand[0].card.instance, enemy));
+        CHECK(ready.hand.front().effects.front().amount == (shield == limit - 1 ? limit : 12));
+        const auto out = b.play(me, v.hand[1].card.instance, enemy);
+        const auto after = ok(out);
+        CHECK(!after.enemy.poison && count(out, EventType::Poison) == 1);
+        CHECK(count(out, EventType::Shield) == 1);
+        if (shield == 4) {
+            CHECK(out.result && out.result->outcome == Outcome::Victory && !after.enemy.health);
+            CHECK(!after.intent && count(out, EventType::Finished) == 1 && !count(out, EventType::Played));
+            CHECK(out.events.back().type == EventType::Finished && !count(out, EventType::AttackCancelled));
+            denied(b.play(me, v.hand[3].card.instance, enemy), Error::Finished);
+        } else {
+            CHECK(!out.result && count(out, EventType::Played) == 1);
+            CHECK(after.enemy.shield == (shield == 18 ? 6 : 0));
+            CHECK(after.enemy.health == (shield == limit - 1 ? 27 : 28));
+        }
+    }
+}
+
+void catalystTeam() {
+    auto s = catalystFixture();
+    s.players.push_back(duo().players.back());
+    auto& peer = s.players.back();
+    peer.deck = {primer, trigger};
+    peer.preset = peer.deck;
+    int watched = 0;
+    attach(peer, [&](const AbilityContext& ctx, const Event& e) {
+        if (e.type == EventType::Played && e.card->definition == trigger) {
+            ++watched;
+            CHECK(e.source == player && !e.card->instance && ctx.owner.actor == mate);
+            CHECK(ctx.enemy.poison == 0 && ctx.enemy.health == 16);
+        }
+        return AbilityPlan{ctx.parts, {}};
+    });
+    Battle b;
+    const auto opening = ok(b.start(s));
+    const auto initial = b.view(other).value();
+    const auto instance = opening.hand[1].card.instance;
+    const auto peerCard = initial.hand[1].card.instance;
+    const auto stack = b.play(other, initial.hand[0].card.instance, enemy);
+    CHECK(ok(stack).enemy.poison == 6);
+    const auto ready = b.replyFor(me, stack.state->version).value();
+    CHECK(ok(ready).hand[1].effects[0].amount == 12);
+    denied(b.play(other, instance, enemy), Error::NotInHand);
+    denied(b.play(other, peerCard, enemy), Error::ConditionNotMet);
+    denied(b.play(me, instance, mate), Error::InvalidTarget);
+    sameStep(ready, b.replyFor(me, ready.state->version).value());
+    sameStep(stack, b.replyFor(other, stack.state->version).value());
+
+    ok(b.endTurn(other));
+    denied(b.play(other, peerCard, enemy), Error::WrongPhase);
+    const auto r = b.play(me, instance, enemy);
+    const auto mine = ok(r);
+    const auto visible = b.replyFor(other, mine.version).value();
+    const auto theirs = ok(visible);
+    CHECK(watched == 1 && !mine.enemy.poison && !theirs.enemy.poison);
+    CHECK(mine.enemy.health == 16 && theirs.enemy.health == 16);
+    CHECK(mine.energy == 2 && theirs.energy == 2 && theirs.ended && !mine.ended);
+    CHECK(theirs.hand.size() == 1 && theirs.hand[0].card.instance == peerCard);
+    CHECK(count(visible, EventType::Discarded) == 0 && count(visible, EventType::Played) == 1);
+    for (const auto& e : visible.events) {
+        CHECK(e.card && e.card->definition == trigger && !e.card->instance);
+        CHECK(e.source == player && !e.relicId);
+    }
+    CHECK(ok(b.endTurn(me)).enemy.health == 16);
+
+    // Permission follows the acting seat, independent of seat order and player ID.
+    s.players[1].makePlayerAbility = s.players[0].makePlayerAbility;
+    s.players[0].makePlayerAbility = {};
+    Battle reversed;
+    const auto a = ok(reversed.start(s));
+    const auto second = reversed.view(other).value().hand[1].card;
+    const auto stacked = reversed.play(me, a.hand[0].card.instance, enemy);
+    denied(reversed.play(me, a.hand[1].card.instance, enemy), Error::ConditionNotMet);
+    sameStep(stacked, reversed.replyFor(me, ok(stacked).version).value());
+    ok(reversed.endTurn(me));
+    const auto hit = reversed.play(other, second.instance, enemy);
+    CHECK(ok(hit).enemy.health == 16 && !hit.state->enemy.poison);
+    checkAccepted(hit, mate, second, enemy);
+    CHECK(hit.state->energy == 2 && hit.state->players[0].ended);
+    CHECK(reversed.view(me)->hand.back().effects[0].amount == 0);
+}
+
+void catalystRollback() {
+    // Fail the request itself, then fail after consuming poison, shield and health.
+    std::optional<AbilityRequest> answer;
+    bool throws = false, veto = false;
+    auto s = catalystFixture([&](const Unit&) {
+        if (throws) throw std::runtime_error("invalid catalyst callback");
+        return answer;
+    });
+    s.enemy.shield = 4;
+    s.players.push_back(duo().players.back());
+    attach(s.players.back(), [&](const AbilityContext& ctx, const Event& e) {
+        AbilityPlan plan{ctx.parts, {}};
+        if (veto && e.type == EventType::Played && e.card->definition == trigger) {
+            CHECK(!ctx.enemy.poison && ctx.enemy.health == 20 && !ctx.enemy.shield);
+            plan.requests = {{Change::TrainShield, train, 3}, {Change::Detonate, enemy, 2}};
+        }
+        return plan;
+    });
+    Battle b, clean;
+    const auto opening = ok(b.start(s));
+    ok(clean.start(s));
+    const auto id = opening.hand[1].card.instance;
+    const auto before = b.play(me, opening.hand[0].card.instance, enemy);
+    sameStep(before, clean.play(me, opening.hand[0].card.instance, enemy));
+    const auto version = before.state->version;
+    const auto peer = b.replyFor(other, version).value();
+    const auto reject = [&](Error error) {
+        denied(b.play(me, id, enemy), error);
+        sameStep(before, b.replyFor(me, version).value());
+        sameStep(peer, b.replyFor(other, version).value());
+        CHECK(!b.replyFor(me, version + 1) && !b.replyFor(other, version + 1));
+    };
+    reject(Error::ConditionNotMet);
+    throws = true;
+    reject(Error::InvalidAbilityPlan);
+    throws = false;
+    for (const auto& invalid : std::vector<AbilityRequest>{
+             {Change::Poison, enemy, 2}, {Change::Detonate, train, 2},
+             {Change::Detonate, {Kind::Enemy, 99}, 2}, {Change::Detonate, enemy, 0},
+             {Change::Detonate, enemy, -1}, {Change::Detonate, enemy, 3},
+             {Change::Detonate, enemy, 2, 11}}) {
+        answer = invalid;
+        reject(Error::InvalidAbilityPlan);
+    }
+    answer = AbilityRequest{Change::Detonate, enemy, 2};
+    veto = true;
+    reject(Error::InvalidAbilityPlan);
+    veto = false;
+    const auto replay = b.play(me, id, enemy);
+    sameStep(replay, clean.play(me, id, enemy));
+    sameStep(b.replyFor(other, replay.state->version).value(),
+             clean.replyFor(other, replay.state->version).value());
+}
+
 void abilityTiming() {
     auto s = example();
     s.train.health = 8;
@@ -1093,6 +1372,9 @@ void abilityRollback() {
 
 int main(int argc, char** argv) {
     const std::map<std::string, void(*)()> cases{
+        {"catalyst_play", catalystPlay}, {"catalyst_reject", catalystReject},
+        {"catalyst_limits", catalystLimits}, {"catalyst_team", catalystTeam},
+        {"catalyst_rollback", catalystRollback},
         {"ability_timing", abilityTiming}, {"ability_team", abilityTeam},
         {"ability_stop", abilityStop}, {"ability_rollback", abilityRollback},
         {"coop", coop}, {"coop_privacy", coopPrivacy}, {"coop_outcomes", coopOutcomes},

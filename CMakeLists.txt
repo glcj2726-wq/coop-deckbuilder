@@ -49,7 +49,8 @@ if(BUILD_TESTING)
     target_link_libraries(battle_tests PRIVATE battle_core)
     foreach(case IN ITEMS scenario setup instances rejection piles shields lethal replay
                           roster player_id invalid_player coop coop_privacy coop_outcomes coop_rollback
-                          ability_timing ability_team ability_stop ability_rollback)
+                          ability_timing ability_team ability_stop ability_rollback
+                          catalyst_play catalyst_reject catalyst_limits catalyst_team catalyst_rollback)
         add_test(NAME battle.${case} COMMAND battle_tests ${case})
     endforeach()
 endif()

@@ -20,11 +20,12 @@ inline bool operator==(Actor a, Actor b) {
     return a.kind == b.kind && a.id == b.id;
 }
 
-enum class EffectType { Damage, Shield, Poison };
+enum class EffectType { Damage, Shield, Poison, Detonate };
 enum class Recipient { SelectedEnemy, Self, Train };
 struct Effect {
     EffectType type;
     Recipient recipient;
+    // Detonate: per stack in Definition, total before shields in previews and Played.
     int amount;
 };
 struct Definition {
@@ -65,7 +66,7 @@ struct AbilityContext {
     // Ordered effects of this play, empty for non-card events.
     std::vector<Effect> playedEffects;
 };
-enum class AbilityChange { TrainShield, Poison, Repair, ShieldAfterReset };
+enum class AbilityChange { TrainShield, Poison, Repair, ShieldAfterReset, Detonate };
 struct AbilityRequest {
     AbilityChange change;
     Actor target;
@@ -79,6 +80,12 @@ struct AbilityPlan {
 class PlayerAbility {
 public:
     virtual ~PlayerAbility() = default;
+    // Pure preflight on the acting player's loadout, after target and energy checks.
+    // Single-effect card: {cost, {{EffectType::Detonate, Recipient::SelectedEnemy, 2}}}.
+    // Map Loadout::catalyst to {AbilityChange::Detonate, enemy.actor, 2}, no relic.
+    // Declining (or zero stacks) gives ConditionNotMet. Never issue this via onEvent.
+    virtual std::optional<AbilityRequest> catalyst(const Unit&) const { return std::nullopt; }
+
     // Pure and deterministic. Called once per Started, Played and RoundEnded.
     virtual AbilityPlan onEvent(const AbilityContext& context, const Event& event) const = 0;
 };
@@ -164,7 +171,7 @@ struct Event {
 enum class Error {
     None, AlreadyStarted, InvalidSetup, InvalidPreset, NotStarted, WrongBattle,
     WrongPlayer, Finished, WrongPhase, NotInHand, InsufficientEnergy, InvalidTarget,
-    InvalidIntent, InvalidAbilityPlan
+    InvalidIntent, InvalidAbilityPlan, ConditionNotMet
 };
 struct Reply {
     Error error = Error::None;
