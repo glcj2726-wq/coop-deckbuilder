@@ -19,6 +19,7 @@ bool valid(const Effect& e) {
     switch (e.type) {
     case EffectType::Damage:
     case EffectType::Poison:
+    case EffectType::Detonate:
         return e.recipient == Recipient::SelectedEnemy;
     case EffectType::Shield:
         return e.recipient == Recipient::Self || e.recipient == Recipient::Train;
@@ -61,8 +62,21 @@ bool validSetup(const Setup& s) {
     for (const auto& [id, def] : s.definitions) {
         if (!id || def.cost < 0 || def.effects.empty() ||
             !std::all_of(def.effects.begin(), def.effects.end(), valid)) return false;
+        // Preflight must see exactly the stacks this atomic effect will consume.
+        if (def.effects.size() > 1 && std::any_of(def.effects.begin(), def.effects.end(),
+                [](const Effect& e) { return e.type == EffectType::Detonate; })) return false;
     }
     return true;
+}
+
+std::vector<Effect> resolvedEffects(const Definition& def, int poison) {
+    auto effects = def.effects;
+    auto& first = effects.front();
+    if (first.type == EffectType::Detonate) {
+        const int limit = (std::numeric_limits<int>::max)();
+        first.amount = poison > limit / first.amount ? limit : poison * first.amount;
+    }
+    return effects;
 }
 
 int increase(int value, int amount) {
@@ -145,7 +159,7 @@ std::optional<View> Battle::view(Action viewer) const {
     }
     for (Card card : player.hand) {
         const auto& def = definitions_.at(card.definition);
-        CardView item{card, def.cost, {}, def.effects};
+        CardView item{card, def.cost, {}, resolvedEffects(def, enemy_.poison)};
         if (phase_ == Phase::Player && !player.ended && needsTarget(def)) {
             item.choices.push_back(enemy_.actor);
         }
@@ -295,6 +309,10 @@ void Battle::apply(PlayerState& player, const Effect& effect, Card card) {
                EventType::Shield, source, target.actor, card);
         break;
     }
+    case EffectType::Detonate:
+        change(enemy_.poison, 0, EventType::Poison, source, enemy_.actor, card);
+        damage(enemy_, effect.amount, source, card);
+        break;
     case EffectType::Poison:
         change(enemy_.poison, increase(enemy_.poison, effect.amount),
                EventType::Poison, source, enemy_.actor, card);
@@ -348,7 +366,8 @@ bool Battle::execute(PlayerState& owner, const AbilityRequest& request, EventTyp
     const auto source = owner.unit.actor;
     const auto target = request.target;
     const int amount = request.amount;
-    if (amount <= 0) return false;
+    // Detonate is exclusive to the preflighted card, never a passive or deferred request.
+    if (amount <= 0 || request.change == AbilityChange::Detonate) return false;
     const bool poison = request.change == AbilityChange::Poison;
     if (!(target == (poison ? enemy_.actor : train_.actor))) return false;
     const auto applyChange = [&](int& value, EventType type, int limit) {
@@ -415,7 +434,25 @@ Reply Battle::resolvePlay(Action actor, Id instance, std::optional<Actor> target
         return reject(Error::InvalidTarget);
     }
 
-    // Validation of the entire action precedes all mutations.
+    const auto& first = def.effects.front();
+    std::vector<Effect> resolved;
+    if (first.type == EffectType::Detonate) {
+        if (!player.ability || !enemy_.poison) return reject(Error::ConditionNotMet);
+        std::optional<AbilityRequest> request;
+        try {
+            request = player.ability->catalyst(enemy_);
+        } catch (...) {
+            return reject(Error::InvalidAbilityPlan);
+        }
+        if (!request) return reject(Error::ConditionNotMet);
+        if (request->change != AbilityChange::Detonate || !(request->target == enemy_.actor) ||
+            request->amount != first.amount || request->relicId) return reject(Error::InvalidAbilityPlan);
+
+        // Snapshot damage before consuming the stacks. Ordinary plays reuse their definitions.
+        resolved = resolvedEffects(def, enemy_.poison);
+    }
+    const auto& effects = resolved.empty() ? def.effects : resolved;
+
     const Actor source = player.unit.actor;
     events_.clear();
     emit(EventType::PlayAccepted, source, target.value_or(Actor{}), 0, 0, card);
@@ -423,13 +460,13 @@ Reply Battle::resolvePlay(Action actor, Id instance, std::optional<Actor> target
     hand.erase(it);
     player.discard.push_back(card);
     emit(EventType::Discarded, source, source, 0, 0, card);
-    for (const Effect& effect : def.effects) {
+    for (const Effect& effect : effects) {
         apply(player, effect, card);
         if (finishIfNeeded()) return accepted(player);
     }
-    const Actor automatic = def.effects.front().recipient == Recipient::Train ? train_.actor : source;
+    const Actor automatic = first.recipient == Recipient::Train ? train_.actor : source;
     emit(EventType::Played, source, target.value_or(automatic), 0, 0, card);
-    if (!dispatch(events_.back(), def.effects)) return reject(Error::InvalidAbilityPlan);
+    if (!dispatch(events_.back(), effects)) return reject(Error::InvalidAbilityPlan);
     return accepted(player);
 }
 
