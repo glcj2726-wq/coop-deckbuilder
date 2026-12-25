@@ -36,7 +36,9 @@
 .\scripts\build.ps1 -TestsOnly
 ```
 
-两战冒险与联机合并复验时，无界面和 Win32 Release 各通过 70 项 CTest。使用同一份 Release 程序实测了单人两条路线和本机双进程 TCP 联机，尚未验证两台设备间的连接。
+[按关卡选择敌人](src/adventure/enemy.h)已支持掠夺者、破轨手和装甲指挥官。新立绘已在独立验收程序中实测，两种新敌人暂用掠夺者的数值和行为。主菜单两战和联机仍默认对战掠夺者，正式选招和关卡安排待接入。
+
+Windows 无界面和 Win32 Release 各通过 71 项 CTest。正式程序已复验单人两战和本机双进程 TCP 联机，两台设备之间的连接仍待验证。
 
 **双人房间**　运行 `CoopDeckbuilder.exe --lan` 建房或输入房主 IPv4 加入。详见[图形与控制台联调步骤](docs/NETWORK.md)。
 

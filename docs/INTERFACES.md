@@ -88,7 +88,7 @@ auto reply = fight.start(setup);
 - 催化牌只能有一个效果，类型为 `EffectType::Detonate`，目标为 `Recipient::SelectedEnemy`。在当前出牌者的 `PlayerAbility::catalyst(const Unit&)` 中调用 `Loadout::catalyst(enemy)`。保留空结果，合法请求映射为 `AbilityChange::Detonate`，目标不变，遗物来源留空。不能通过被动 `onEvent` 触发。
 - 牌定义和请求的 `amount` 都填每层伤害，两者须一致。`CardView.effects` 和 `playedEffects` 给出清毒前计算的总伤害，展示时不再乘毒层。每层 2 点时，6 层毒、4 点盾会清空毒和盾，再扣 8 点生命。
 - 核心先检查行动阶段、手牌归属、能量和目标。零毒、缺少能力或能力拒绝时返回 `ConditionNotMet`，非法请求或回调异常返回 `InvalidAbilityPlan`。失败不扣费、不移牌、不推进版本。
-- [联机分支 #17](https://github.com/glcj2726-wq/coop-deckbuilder/pull/17#issuecomment-8056490970) 仍需支持 `EffectType::Detonate` 和 `Error::ConditionNotMet` 的编解码。用手牌预览和拒绝回执分别验证往返，并保留越界检查。
+- [网络编解码](../src/network/wire.cpp)已支持 `EffectType::Detonate` 和 `Error::ConditionNotMet`。[网络测试](../tests/network_wire_tests.cpp)覆盖手牌预览、拒绝回执的往返和越界校验。正式催化牌入池后仍需实测双端出牌。
 
 ## 已实现 · 敌人意图
 
@@ -161,7 +161,7 @@ auto reply = fight.start(setup);
 
 ### 双人战斗与联机
 
-以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。房间模拟可按 [#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16) 独立验收。应用层提供无 Cocos 的会话。战斗场景已有接入入口，正式房间和 TCP 尚待联调。
+以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。房间模拟可按 [#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16) 独立验收。应用层提供无 Cocos 的会话。[图形房间和 TCP](NETWORK.md) 已在本机双进程跑通，双机联调待完成。
 
 - **选角编号**　按 [#15 选角约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7889286981)，房间用 0 表示未选，1 表示工程师，2 表示研究员。显式映射到 `content::Role`，不要直接强转。两人角色不同，组装时工程师在前、研究员在后，各自保留原玩家 ID。显示信息用 `roleLabel` 查询。
 - **房间与开战**　联机模块交给应用两组玩家 ID、角色 ID 和本机身份。房主应用生成新战斗编号并组装配置，开局失败留在房间。双方收到各自的首份视图后进入战斗。
@@ -175,7 +175,7 @@ auto reply = fight.start(setup);
 
 1. 单机或房主创建一个 `BattleHost`，同一房间重开时复用它。每名本地玩家只用一个 `BattleSession(localId, send, notify)` 管理请求编号、待确认操作和个人视图。转发已有 `Request` 时保留场次、请求号和预期版本。若再调用另一会话的 `play` 或 `endTurn`，回房重开后两边的请求号可能不同，界面会拒收回执。在游戏主线程串行处理，发送与分发回调只入队，不重入房主。客机不创建战斗核心。
 2. 房主调用 `start(localId, seats, seed)`，每个席位传实际玩家 ID 和角色编号。默认使用 `makeStarter(playerId, roleId, equipment)` 和掠夺者，工程师为 1，研究员为 2，装备默认空。启动失败留房，成功后先取齐同版本个人结果，再按 `Update.recipient` 分发，首位可能是客机。两端分别用房间确认的新编号调用 `enter(confirmedBattle, opening)`，确认编号不得取自待校验的开局包。收到本人首份视图后再进战斗。
-3. 调用 `play(instance, target)` 或 `endTurn()`。返回真只表示请求已交给发送回调。`waiting()` 时不可重复操作。联机层把 #17 的按键请求映射成带实例和目标的 `Request`，按绑定身份、场次和请求号查重，比较 `expectedVersion` 与 `BattleHost::version()`。过期调用 `refresh(boundId, request)`，合法新请求才调用 `apply(boundId, request)`。只有核心成功才推进版本。
+3. 调用 `play(instance, target)` 或 `endTurn()`。返回真只表示请求已交给发送回调。`waiting()` 时不可重复操作。[联机层](../src/network/battle_link.cpp)转发战斗场景生成的 `Request`，按绑定身份、场次和请求号查重，比较 `expectedVersion` 与 `BattleHost::version()`。过期调用 `refresh(boundId, request)`，合法新请求才调用 `apply(boundId, request)`。只有核心成功才推进版本。
 4. 后续消息交给 `receive`。本人响应携带请求号，队友更新用 0。通知从 `Update.reply` 读取状态、事件、错误和战果。`reselect` 表示刷新并提示手动重选，不能自动重发。终局只认带战果的正式消息，先到的无战果刷新不解锁也不吞掉最后一击。传输层需保证正式结果送达。
 5. 结算回房时各端与房主分别调用 `leave()`。旧场次的请求、迟到结果和开局包均不能重开旧局。编号在同一房主对象内递增；更换房间连接时销毁旧端点并隔离旧连接队列。
 
