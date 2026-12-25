@@ -16,6 +16,8 @@ world、fx、ui、cards 共 16 幅原图采用 Codex 内置 image_gen 生成，�
 
 `world/researcher.png` 为 LCJ 提供的 AI 原创研究员立绘，运行版按显示尺寸缩小并保留透明通道。
 
+`world/track_breaker.png`（破轨手）、`world/armored_commander.png`（装甲指挥官）由 LCJ 提供，使用 OpenAI 图像生成工具创作。保留透明原图，战斗立绘和仪表台头像共用同一纹理，由程序缩放和取景。
+
 ## 图标
 
 以下四幅 PNG 的作者为 Lorc，来源为 [Game-icons.net](https://game-icons.net/)，许可为 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)。白色透明版本原文件保留。运行样例对能量图标作显示缩放和暖色着色。分发时请保留作者、作品和许可链接。

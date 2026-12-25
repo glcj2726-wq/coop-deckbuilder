@@ -29,7 +29,7 @@ if(BUILD_TESTING)
 
     add_executable(session_tests tests/session_tests.cpp)
     target_link_libraries(session_tests PRIVATE battle_session)
-    foreach(case IN ITEMS start order targeting repair delivery rematch finish_race loadouts carry retry adventure_entry)
+    foreach(case IN ITEMS enemy_selection start order targeting repair delivery rematch finish_race loadouts carry retry adventure_entry)
         add_test(NAME session.${case} COMMAND session_tests ${case})
     endforeach()
 

@@ -11,19 +11,6 @@ namespace {
 const char* atlas = "train/fx/battle-fx.png";
 constexpr float pi = 3.14159265f;
 
-Vec2 body(Actor actor) {
-    switch (actor.kind) {
-    case Kind::Train: return {477,329};
-    case Kind::Enemy: return {820,335};
-    case Kind::Player: return {actor.id == 2 ? 348.f : 319.f,411};
-    default: return {480,355};
-    }
-}
-
-Vec2 muzzle(Actor a) {
-    return a.kind == Kind::Enemy ? Vec2(747,354) : Vec2(600,359);
-}
-
 float lerp(float a,float b,float t) { return a+(b-a)*t; }
 
 Rect region(Texture2D* texture,int row,int col) {
@@ -34,7 +21,24 @@ Rect region(Texture2D* texture,int row,int col) {
 }
 }
 
-void BattleEffects::attach(Node* parent,const railui::Skin& skin) {
+Vec2 BattleEffects::enemyPoint(Vec2 fraction) const {
+    const auto size = enemySprite_->getContentSize();
+    return enemySprite_->convertToWorldSpace({size.width*fraction.x,size.height*fraction.y});
+}
+
+Vec2 BattleEffects::body(Actor actor) const {
+    switch (actor.kind) {
+    case Kind::Train: return {477,329};
+    case Kind::Enemy: return enemyPoint({0.5f,0.5f});
+    case Kind::Player: return {actor.id == 2 ? 348.f : 319.f,411};
+    default: return {480,355};
+    }
+}
+
+void BattleEffects::attach(Node* parent,const railui::Skin& skin,
+                           const railui::EnemyArt& enemy,Sprite* sprite) {
+    enemy_ = &enemy;
+    enemySprite_ = sprite;
     font_=skin.font;
     effects_=Node::create();
     parent->addChild(effects_,3);
@@ -107,7 +111,8 @@ void BattleEffects::sparks(Vec2 at,bool big) {
 }
 
 void BattleEffects::fire(Actor attacker,Actor target,bool big) {
-    const auto from=muzzle(attacker), to=body(target);
+    const auto from = attacker.kind == Kind::Enemy ? enemyPoint(enemy_->muzzle) : Vec2(600,359);
+    const auto to = body(target);
     if (attacker.kind==Kind::Enemy) chase_=1;
     sheet(1,0,4,from+(to-from).getNormalized()*28.f,big ? 132.f : 103.f,0.26f,attacker.kind==Kind::Enemy);
     auto* tracer=DrawNode::create();
@@ -203,9 +208,10 @@ void BattleEffects::cardTrail(bool intoHand,std::size_t i,bool played) {
     }
 }
 
-void BattleEffects::aim(std::optional<Vec2> from,Vec2 target,bool visible) {
+void BattleEffects::aim(std::optional<Vec2> from,bool visible) {
     guide_->clear();
     if (!visible || !from) return;
+    const auto target = enemyPoint({0.5f,0.5f});
     const float glow=0.55f+0.27f*std::sin(time_*8.f);
     const Vec2 bend((from->x+target.x)*0.5f,target.y+35);
     const auto curve=[&](float t) {
@@ -278,7 +284,7 @@ void BattleEffects::accept(const Reply& reply,const View* previous) {
     }
     if (reply.result) {
         const bool victory=reply.result->outcome==Outcome::Victory;
-        later(delay+0.20f,[this,victory]{banner(victory ? "击退掠夺者" : "护送中止",true,victory);});
+        later(delay+0.20f,[this,victory]{banner(victory ? "击退"+enemy_->name : "护送中止",true,victory);});
     } else if (!previous || previous->round!=view.round) {
         const auto round=view.round;
         later(delay+0.06f,[this,round]{banner("第 "+std::to_string(round)+" 回合",false);});

@@ -15,7 +15,8 @@ cocos2d::Scene* createBattleScene(const LocalBattleOptions& options);
 // The result is delivered once on the game thread after the player confirms it.
 cocos2d::Scene* createAdventureBattleScene(
     app::Seat seat, app::TrainCondition train, std::uint32_t seed,
-    std::function<void(battle::Result)> onFinished);
+    std::function<void(battle::Result)> onFinished,
+    adventure::EnemyType enemyType = adventure::EnemyType::Raider);
 
 // The room owns transport. Call the scene on the Cocos thread while it is alive.
 class SessionBattleScene : public railui::TrainStage {

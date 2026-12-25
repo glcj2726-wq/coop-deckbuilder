@@ -16,7 +16,6 @@ using std::string;
 using std::to_string;
 
 constexpr int pageSize = 10;
-const Rect enemyArea(708,540-280,237,153);
 
 using cockpit::roleName;
 using cockpit::actorName;
@@ -44,15 +43,15 @@ CardData describe(const CardView& item) {
 }
 
 // Use the core's sequence numbers. Played is not a second play.
-string explain(const battle::Event& e, const View& view) {
+string explain(const battle::Event& e, const View& view, const string& enemyName) {
     using T = battle::EventType;
-    const auto source = actorName(view,e.source), target = actorName(view,e.target);
+    const auto source = actorName(view,e.source,enemyName), target = actorName(view,e.target,enemyName);
     const auto delta = to_string(e.before)+" → "+to_string(e.after);
     const auto origin = e.relicId ? source+"的"+relicName(*e.relicId) : source;
     switch (e.type) {
     case T::Started: return "战斗开始";
     case T::Shuffled: return target+"洗牌";
-    case T::Announced: return "预告   掠夺者将攻击"+target+"   "+to_string(e.after);
+    case T::Announced: return "预告   "+enemyName+"将攻击"+target+"   "+to_string(e.after);
     case T::PlayAccepted:
         if (!e.card) return {};
         return source+"打出「"+cardName(e.card->definition)+"」"+
@@ -70,7 +69,7 @@ string explain(const battle::Event& e, const View& view) {
     case T::Parts: return source+"零件   "+delta;
     case T::PendingTrainShield: return origin+"待发车盾   "+delta;
     case T::Ended: return source+"结束回合";
-    case T::AttackCancelled: return "掠夺者中毒身亡，取消对"+target+"的攻击";
+    case T::AttackCancelled: return enemyName+"中毒身亡，取消对"+target+"的攻击";
     case T::Finished: return "战斗结束";
     default: return {};
     }
@@ -87,6 +86,7 @@ class BattleScene final : public SessionBattleScene {
         std::optional<View> presented;
     };
 
+    const EnemyArt& opponent_;
     std::array<Endpoint, 2> players_;
     std::size_t active_ = 0;
     std::optional<LocalBattleOptions> local_;
@@ -158,7 +158,7 @@ class BattleScene final : public SessionBattleScene {
         fx_.update(dt);
         const bool running=active().session && active().session->view() && !active().result;
         advanceBattle(dt,running,fx_.chase(),fx_.shake());
-        fx_.aim(aimFrom_,{820,335},selected_.has_value() && !reading_);
+        fx_.aim(aimFrom_,selected_.has_value() && !reading_);
         if (!host_) return;
         // Deliver all of one operation before the host resolves the next.
         auto pending = std::move(requests_);
@@ -186,7 +186,7 @@ class BattleScene final : public SessionBattleScene {
         if (state) {
             if (state->version == 1) endpoint.enemyMax = state->enemy.health;
             for (const auto& event : reply.events) {
-                const auto line = explain(event, *state);
+                const auto line = explain(event, *state, opponent_.name);
                 if (!line.empty()) endpoint.history.push_back(to_string(event.sequence)+"    "+line);
             }
         }
@@ -238,11 +238,12 @@ class BattleScene final : public SessionBattleScene {
         const auto& hand = view().hand;
         const auto item = std::find_if(hand.begin(), hand.end(),
             [this](const CardView& card) { return card.card.instance == *selected_; });
-        if (item != hand.end() && enemyArea.containsPoint(point) &&
+        const auto local = enemySprite_->getParent()->convertToNodeSpace(point);
+        if (item != hand.end() && enemySprite_->getBoundingBox().containsPoint(local) &&
             std::find(item->choices.begin(), item->choices.end(), view().enemy.actor) != item->choices.end()) {
             play(*selected_, view().enemy.actor);
         } else {
-            active().feedback = "请点击掠夺者";
+            active().feedback = "请点击"+opponent_.name;
             render();
         }
     }
@@ -274,8 +275,8 @@ class BattleScene final : public SessionBattleScene {
             researcher = researcher || player.roleId==2;
         }
         setBattleCrew(engineer,researcher);
-        cockpit::status(hud_,skin_,v,active().enemyMax,before);
-        cockpit::turn(hud_,skin_,v);
+        cockpit::status(hud_,skin_,v,opponent_,active().enemyMax,before);
+        cockpit::turn(hud_,skin_,v,opponent_);
         cockpit::instruments(hud_,skin_,v,before);
         cockpit::logButton(hud_,skin_,[this] {
             const int count = static_cast<int>(active().history.size());
@@ -313,7 +314,7 @@ class BattleScene final : public SessionBattleScene {
         if (!feedback.empty()) cockpit::hint(hud_,skin_,feedback);
         else if (waiting) cockpit::hint(hud_,skin_,"等待房主响应");
         else if (v.ended) cockpit::hint(hud_,skin_,"等待队友结束");
-        else if (selected_) cockpit::hint(hud_,skin_,"点击掠夺者");
+        else if (selected_) cockpit::hint(hud_,skin_,"点击"+opponent_.name);
 
         if (selected_) cockpit::lever(hud_,skin_,"取消选牌",enabled,[this]{ selected_.reset(); render(); });
         else cockpit::lever(hud_,skin_,waiting ? "等待响应" : v.ended ? "本回合已结束" : "结束回合",enabled,
@@ -327,7 +328,7 @@ class BattleScene final : public SessionBattleScene {
     void showResult() {
         const auto& result = *active().result;
         const auto& v = view();
-        text(result.outcome == Outcome::Victory ? "胜利 · 击退掠夺者" :
+        text(result.outcome == Outcome::Victory ? "胜利 · 击退"+opponent_.name :
              result.outcome == Outcome::TrainLost ? "失败 · 列车损毁" : "失败 · 玩家倒下",485,414,26);
         string health;
         for (const auto& player : v.players) {
@@ -377,12 +378,24 @@ class BattleScene final : public SessionBattleScene {
         if (last<count) button(658,458,145,"较新记录",[this,last,count]{ showLog((std::min)(count,last+pageSize),count); });
     }
 
+    explicit BattleScene(const EnemyArt& opponent) : opponent_(opponent) {}
+
 public:
-    CREATE_FUNC(BattleScene);
+    static BattleScene* create(adventure::EnemyType type = adventure::EnemyType::Raider) {
+        const auto* art = enemyArt(type);
+        if (!art) return nullptr;
+        auto* scene = new (std::nothrow) BattleScene(*art);
+        if (scene && scene->init()) {
+            scene->autorelease();
+            return scene;
+        }
+        delete scene;
+        return nullptr;
+    }
 
     bool init() override {
-        if (!TrainStage::initMovingBattle()) return false;
-        fx_.attach(this,skin_);
+        if (!TrainStage::initMovingBattle(opponent_)) return false;
+        fx_.attach(this,skin_,opponent_,enemySprite_);
         auto* world = EventListenerTouchOneByOne::create();
         world->onTouchBegan = [this](Touch*,cocos2d::Event*) { return selected_ && !reading_; };
         world->onTouchEnded = [this](Touch* t,cocos2d::Event*) { target(t->getLocation()); };
@@ -405,7 +418,7 @@ public:
         createHost(seat.playerId, false);
         onFinished_ = std::move(onFinished);
         const auto playerId = seat.playerId;
-        if (host_->start(playerId, {std::move(seat)}, seed, train) != battle::Error::None)
+        if (host_->start(playerId, {std::move(seat)}, seed, train, opponent_.type) != battle::Error::None)
             return false;
         drainDeliveries(host_->battleId());
         scheduleUpdate();
@@ -449,9 +462,9 @@ cocos2d::Scene* createBattleScene(const LocalBattleOptions& options) {
 
 cocos2d::Scene* createAdventureBattleScene(
     app::Seat seat, app::TrainCondition train, std::uint32_t seed,
-    std::function<void(battle::Result)> onFinished) {
+    std::function<void(battle::Result)> onFinished, adventure::EnemyType enemyType) {
     if (!onFinished) return nullptr;
-    auto* scene = BattleScene::create();
+    auto* scene = BattleScene::create(enemyType);
     if (!scene || !scene->launchAdventure(std::move(seat), train, seed, std::move(onFinished)))
         return nullptr;
     return scene;

@@ -118,11 +118,15 @@ auto reply = fight.start(setup);
 
 ## 已实现 · 单人冒险调用一场战斗
 
-调用 [`createAdventureBattleScene(seat, train, seed, onFinished)`](../src/app/battle_scene.h)。配置非法或回调为空会返回 `nullptr`，调用方应先判空再切换场景。玩家点击「继续冒险」或「结束冒险」后，游戏主线程按值回传一次 `battle::Result`。冒险模块据此决定发奖、进入下一战或结束本局。
+调用 [`createAdventureBattleScene(seat, train, seed, onFinished, enemyType)`](../src/app/battle_scene.h)。配置非法或回调为空会返回 `nullptr`，调用方应先判空再切换场景。玩家点击「继续冒险」或「结束冒险」后，游戏主线程按值回传一次 `battle::Result`。冒险模块据此决定发奖、进入下一战或结束本局。
+
+每场只有一个敌人。`createAdventureBattleScene` 和 `BattleHost::start(localId, seats, seed, train, enemyType)` 的末参都可省略，默认 `adventure::EnemyType::Raider`。指定 `TrackBreaker`（破轨手）或 `ArmoredCommander`（装甲指挥官）时，战斗场景按类型选择显示，单位编号仍用于出牌目标。房间沿用默认掠夺者，协议未增加种类字段。
+
+[临时配置](../src/adventure/enemy.h) 的 `adventure::configureEnemy(setup, type, enemyId)` 目前三种均委托给 `configureRaider`。冒险负责人可在这里替换第二种敌人和首领的配置。保留传入的单位编号，清空固定意图，按场创建策略。类型和站点、种子、生命值无绑定关系。
 
 - [`app::Seat`](../src/app/battle_session.h) 的 `progress` 传剩余生命和完整牌组，遗物放在 `equipment`。牌组由冒险模块保存，不从战斗结束时的手牌重建。
 - `app::TrainCondition{8, 12, 10}` 表示耐久 8、上限 12、本战开局护盾 10。第三项默认为 0，不能为负。开局盾先于遗物生效，叠加废旧装甲后为 16，剩余旧盾在下回合清除。
-- [`session.adventure_entry`](../tests/session_tests.cpp) 验证跨战传参。[两战试玩方案](https://github.com/glcj2726-wq/coop-deckbuilder/issues/30)中的路线选择与奖励由冒险模块接入。当前主菜单仍进入单场战斗。
+- [`session.adventure_entry`](../tests/session_tests.cpp) 验证跨战传参。主菜单的[两战护送](../src/adventure/adventure_scene.cpp)沿用默认掠夺者。通过 `session.enemy_selection` 可复验敌人编号、三种开局和非法类型拒绝。
 
 ## 后续交接约定
 

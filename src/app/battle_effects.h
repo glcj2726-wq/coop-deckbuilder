@@ -1,15 +1,17 @@
 #pragma once
 
 #include "app/ui/components.h"
+#include "app/ui/enemy_art.h"
 #include "core/battle.h"
 
 class BattleEffects {
 public:
-    void attach(cocos2d::Node* parent, const railui::Skin& skin);
+    void attach(cocos2d::Node* parent, const railui::Skin& skin,
+                const railui::EnemyArt& enemy, cocos2d::Sprite* sprite);
     void reset();
     void update(float dt);
     void accept(const battle::Reply& reply, const battle::View* previous);
-    void aim(std::optional<cocos2d::Vec2> from, cocos2d::Vec2 target, bool visible);
+    void aim(std::optional<cocos2d::Vec2> from, bool visible);
     cocos2d::Vec2 shake() const;
     float chase() const { return chase_; }
 
@@ -17,6 +19,10 @@ private:
     cocos2d::Node *effects_ = nullptr, *aimLayer_ = nullptr;
     cocos2d::DrawNode* guide_ = nullptr;
     std::string font_;
+    const railui::EnemyArt* enemy_ = nullptr;
+    cocos2d::Sprite* enemySprite_ = nullptr;
+    cocos2d::Vec2 enemyPoint(cocos2d::Vec2 fraction) const;
+    cocos2d::Vec2 body(battle::Actor actor) const;
     float time_ = 0, shake_ = 0, chase_ = 0;
     void later(float delay, std::function<void()> finish);
     void sheet(int row, int column, int frames, cocos2d::Vec2 position,

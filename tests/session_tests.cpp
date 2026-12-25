@@ -79,6 +79,32 @@ struct Room {
     }
 };
 
+void enemySelection() {
+    using adventure::EnemyType;
+    std::vector<Update> openings;
+    BattleHost host([&](Update u) { openings.push_back(std::move(u)); });
+    const Seat seat{engineer, 1};
+    CHECK(host.start(engineer, {seat}, 2026, {}, static_cast<EnemyType>(99)) == Error::InvalidSetup);
+    CHECK(openings.empty() && !host.battleId());
+
+    for (const auto type : {EnemyType::TrackBreaker, EnemyType::ArmoredCommander, EnemyType::Raider}) {
+        battle::Setup setup;
+        setup.intents.push_back({train, 1});
+        adventure::configureEnemy(setup, type, 73);
+        CHECK((setup.enemy.actor == battle::Actor{Kind::Enemy, 73}));
+        CHECK(setup.intents.empty() && setup.makeEnemyBehavior);
+        CHECK(setup.makeEnemyBehavior() != setup.makeEnemyBehavior());
+
+        CHECK(host.start(engineer, {seat}, 2026, {8, 12, 10}, type) == Error::None);
+        CHECK(openings.size() == 1 && openings.front().reply.state);
+        const auto& view = *openings.front().reply.state;
+        CHECK(view.enemy.actor == enemy && view.enemy.health == setup.enemy.health);
+        CHECK(view.train.health == 8 && view.train.shield == 10 && view.intent);
+        host.leave();
+        openings.clear();
+    }
+}
+
 void start() {
     Room r;
     for (auto seats : std::vector<std::vector<Seat>>{
@@ -486,7 +512,7 @@ int main(int argc, char** argv) {
     const std::map<std::string, void(*)()> cases{
         {"adventure_entry", adventureEntry},
         {"loadouts", loadouts}, {"carry", carry}, {"retry", retry},
-        {"start", start}, {"order", order}, {"targeting", targeting},
+        {"enemy_selection", enemySelection}, {"start", start}, {"order", order}, {"targeting", targeting},
         {"repair", repair}, {"delivery", delivery}, {"rematch", rematch}, {"finish_race", finishRace}};
     if (argc != 2 || !cases.count(argv[1])) return 2;
     try {

@@ -1,16 +1,19 @@
 #pragma once
 
 #include "app/ui/components.h"
+#include "app/ui/enemy_art.h"
 #include "core/battle.h"
 
 namespace cockpit {
 std::string cardArt(battle::Id id);
 std::string roleName(std::optional<battle::Id> role);
-std::string actorName(const battle::View& view, battle::Actor actor);
+std::string actorName(const battle::View& view, battle::Actor actor, const std::string& enemyName);
 std::string relicName(battle::Id id);
 
-void status(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view, int enemyMax, const battle::View* previous = nullptr);
-void turn(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view);
+void status(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view,
+            const railui::EnemyArt& enemy, int enemyMax, const battle::View* previous = nullptr);
+void turn(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view,
+          const railui::EnemyArt& enemy);
 void instruments(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view,
                  const battle::View* previous = nullptr);
 cocos2d::Node* handCard(cocos2d::Node* hud, const railui::Skin& skin, const railui::CardData& card,
