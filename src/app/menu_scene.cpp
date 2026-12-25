@@ -1,6 +1,7 @@
 #include "menu_scene.h"
 #include "battle_scene.h"
 #include "battle_cockpit.h"
+#include "adventure/adventure_scene.h"
 #include "content/battle_adapter.h"
 
 #include <array>
@@ -142,11 +143,7 @@ private:
         art(this,"heading",at(480,46),500,74);
         portrait(1,271,"engineer","护车  ·  维修");
         portrait(2,687,"researcher","施毒  ·  持续伤害");
-        imageButton(this,"go",480,485,456,81,[this] {
-            LocalBattleOptions options;
-            options.roleId = chosen_;
-            launch(options);
-        });
+        imageButton(this,"go",480,485,456,81,[this] { adventure::startEscort(chosen_); });
     }
 
     void portrait(battle::Id id, float x, const string& file, const string& style) {
@@ -258,12 +255,12 @@ private:
             caption(this,heading,207,top,20,brass);
             caption(this,detail,282,top,17,ivory,true);
         };
-        row(179,"护送目标","击退掠夺者。列车耐久或任一成员生命归零就会失败。");
+        row(179,"单人护送","连胜两战到站。首战后选牌，再去维修站或补给站。");
         row(232,"敌人预告","先看敌人要攻击谁、打多少，再决定给自己或列车加盾。");
         row(285,"出牌","选中攻击牌后点敌人出牌，点原牌取消。防御牌直接生效。");
         row(338,"结束回合","打完想出的牌，点击右侧拉杆。下回合恢复能量并抽牌。");
         row(391,"战斗记录","点击右下方的「日志」，查看伤害、护盾和中毒记录。");
-        caption(this,"同机双人可切换视角，双方都结束回合后统一结算。",480,439,15);
+        caption(this,"列车损毁或任一成员倒下即失败。双人演示在双方结束回合后结算。",480,439,15);
     }
 };
 } // namespace
