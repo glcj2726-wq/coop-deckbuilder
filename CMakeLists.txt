@@ -16,6 +16,10 @@ target_link_libraries(game_adventure PUBLIC battle_core)
 add_library(battle_session STATIC src/app/battle_session.cpp src/app/battle_session.h)
 target_link_libraries(battle_session PUBLIC game_adventure game_content)
 
+# The two-encounter run consumes the existing session contract, without Cocos.
+add_library(adventure_flow STATIC src/adventure/run.cpp src/adventure/run.h)
+target_link_libraries(adventure_flow PUBLIC battle_session)
+
 if(BUILD_TESTING)
     add_executable(session_demo tests/session_demo.cpp)
     target_link_libraries(session_demo PRIVATE battle_session)
@@ -34,6 +38,12 @@ if(BUILD_TESTING)
     target_link_libraries(adventure_tests PRIVATE game_adventure game_content)
     foreach(case IN ITEMS threshold engineer researcher poison_cancel raider_setup coop_targets coop_repair)
         add_test(NAME adventure.${case} COMMAND adventure_tests ${case})
+    endforeach()
+
+    add_executable(adventure_flow_tests tests/run_tests.cpp)
+    target_link_libraries(adventure_flow_tests PRIVATE adventure_flow)
+    foreach(case IN ITEMS rewards repair restart real_battles)
+        add_test(NAME adventure.flow_${case} COMMAND adventure_flow_tests ${case})
     endforeach()
 
     add_executable(content_tests tests/content_tests.cpp)
@@ -68,9 +78,10 @@ if(BUILD_GAME)
     include(CocosBuildSet)
     add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${ENGINE_BINARY_PATH}/cocos/core")
 
-    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp src/app/menu_scene.cpp src/app/battle_scene.cpp src/app/battle_cockpit.cpp src/app/battle_effects.cpp)
+    add_executable(CoopDeckbuilder WIN32 src/app/main.cpp src/app/menu_scene.cpp src/app/battle_scene.cpp src/app/battle_cockpit.cpp src/app/battle_effects.cpp
+        src/adventure/adventure_scene.cpp src/adventure/adventure_scene.h)
     target_compile_features(CoopDeckbuilder PRIVATE cxx_std_17)
-    target_link_libraries(CoopDeckbuilder PRIVATE shared_ui battle_session)
+    target_link_libraries(CoopDeckbuilder PRIVATE shared_ui adventure_flow)
     cocos_copy_target_dll(CoopDeckbuilder)
 
     add_library(shared_ui STATIC src/app/ui/train_stage.cpp src/app/ui/components.cpp src/app/ui/components.h)
