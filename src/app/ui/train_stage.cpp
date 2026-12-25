@@ -6,6 +6,19 @@
 namespace railui {
 using namespace cocos2d;
 
+const EnemyArt* enemyArt(adventure::EnemyType type) {
+    using adventure::EnemyType;
+    static const EnemyArt raider{EnemyType::Raider, "掠夺者", "world/raider.png", 825.5f, 221, 103, {}, {0.15f,0.55f}};
+    static const EnemyArt breaker{EnemyType::TrackBreaker, "破轨手", "world/track_breaker.png", 825, 222, 96, {641,0,342,342}, {0.06f,0.35f}};
+    static const EnemyArt commander{EnemyType::ArmoredCommander, "装甲指挥官", "world/armored_commander.png", 809, 270, 59, {525,0,368,368}, {0.16f,0.46f}};
+    switch (type) {
+    case EnemyType::Raider: return &raider;
+    case EnemyType::TrackBreaker: return &breaker;
+    case EnemyType::ArmoredCommander: return &commander;
+    }
+    return nullptr;
+}
+
 // World layers use top-left coordinates in the 960 x 540 art layout.
 Sprite* TrainStage::layer(const char* path, float left, float top, float width, Node* parent) {
     auto* sprite = Sprite::create(std::string("train/")+path);
@@ -38,14 +51,14 @@ void TrainStage::plaque(float x, float top, float w, float h, bool enemy) {
 bool TrainStage::init() { return buildStage(false); }
 bool TrainStage::initCockpit() { return buildStage(true); }
 
-bool TrainStage::initMovingBattle() { return buildStage(true,true); }
+bool TrainStage::initMovingBattle(const EnemyArt& art) { return buildStage(true,&art); }
 
-bool TrainStage::buildStage(bool cockpit, bool motion) {
+bool TrainStage::buildStage(bool cockpit, const EnemyArt* opponent) {
     if (!Scene::init()) return false;
     skin_.compactCard = true;
     skin_.cardFrame = "train/ui/card-frame.png";
     skin_.buttonImage = "train/ui/action-button.png";
-    if (motion) {
+    if (opponent) {
         world_ = Node::create();
         addChild(world_);
         const auto tiles = [this](Tiles& out, const char* art, float top) {
@@ -69,7 +82,10 @@ bool TrainStage::buildStage(bool cockpit, bool motion) {
         layer("world/engine.png",13,81,607,train_);
         enemy_ = Node::create();
         world_->addChild(enemy_);
-        layer("world/raider.png",715,137,221,enemy_);
+        enemySprite_ = layer(opponent->image,0,0,opponent->width,enemy_);
+        if (!enemySprite_) return false;
+        enemySprite_->setAnchorPoint({0.5f,0});
+        enemySprite_->setPosition(opponent->centerX,540-285);
 
         const auto wheel = [this](Node* rig, Vec2 center, float radius) {
             auto* spokes = DrawNode::create();
@@ -86,7 +102,9 @@ bool TrainStage::buildStage(bool cockpit, bool motion) {
         };
         for (float x : {289.f,405.f,518.f}) wheel(train_,{x,289},20);
         for (float x : {102.f,186.f}) wheel(train_,{x,283},12);
-        for (float x : {769.f,876.f}) wheel(enemy_,{x,275},12);
+        if (opponent->type == adventure::EnemyType::Raider) {
+            for (float x : {769.f,876.f}) wheel(enemy_,{x,275},12);
+        }
         rods_ = DrawNode::create();
         train_->addChild(rods_);
     } else {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "adventure/enemy.h"
 #include "content/battle_adapter.h"
 #include <cstdint>
 #include <functional>
@@ -82,7 +83,8 @@ public:
     using Starter = std::function<battle::PlayerSetup(content::Role, Id)>;
     explicit BattleHost(Deliver deliver, Starter starter = {});
     battle::Error start(Id local, std::vector<Seat> seats, std::uint32_t seed,
-                        TrainCondition train = {});
+                        TrainCondition train = {},
+                        adventure::EnemyType enemyType = adventure::EnemyType::Raider);
     bool apply(Id boundPlayer, const Request& request);
     void refresh(Id boundPlayer, const Request& stale);
     void leave();

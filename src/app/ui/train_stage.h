@@ -1,5 +1,6 @@
 #pragma once
 #include "app/ui/components.h"
+#include "app/ui/enemy_art.h"
 #include <array>
 #include <vector>
 
@@ -9,7 +10,8 @@ class TrainStage : public cocos2d::Scene {
 protected:
     bool init() override;
     bool initCockpit();
-    bool initMovingBattle();
+    bool initMovingBattle(const EnemyArt& art);
+    cocos2d::Sprite* enemySprite_ = nullptr;
     void advanceBattle(float dt, bool running, float chase, cocos2d::Vec2 shake);
     void resetBattleMotion();
     void setBattleCrew(bool engineer, bool researcher);
@@ -18,7 +20,7 @@ protected:
     Skin skin_;
     cocos2d::Node* hud_ = nullptr;
 private:
-    bool buildStage(bool cockpit, bool motion = false);
+    bool buildStage(bool cockpit, const EnemyArt* opponent = nullptr);
     cocos2d::Sprite* layer(const char* path, float left, float top, float width,
                            cocos2d::Node* parent = nullptr);
     using Tiles = std::array<cocos2d::Sprite*, 3>;

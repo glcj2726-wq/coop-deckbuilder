@@ -168,14 +168,14 @@ std::string roleName(std::optional<battle::Id> role) {
     return "玩家";
 }
 
-std::string actorName(const battle::View& view, battle::Actor actor) {
+std::string actorName(const battle::View& view, battle::Actor actor, const string& enemyName) {
     switch (actor.kind) {
     case Kind::Player:
         for (const auto& player : view.players)
             if (player.unit.actor == actor) return roleName(player.roleId);
         return "玩家";
     case Kind::Train: return "列车";
-    case Kind::Enemy: return "掠夺者";
+    case Kind::Enemy: return enemyName;
     default: return "系统";
     }
 }
@@ -185,7 +185,8 @@ std::string relicName(battle::Id id) {
     return "遗物 "+to_string(id);
 }
 
-void status(Node* hud, const Skin& skin, const View& v, int enemyMax, const View* before) {
+void status(Node* hud, const Skin& skin, const View& v,
+            const EnemyArt& enemy, int enemyMax, const View* before) {
     const bool coop = v.players.size() > 1;
     const float playerX = 260, enemyX = coop ? 717.f : 646.f;
     auto* draw = DrawNode::create();
@@ -246,8 +247,20 @@ void status(Node* hud, const Skin& skin, const View& v, int enemyMax, const View
               (v.phase == Phase::Finished ? "" : peer.ended ? "  已结束" : "  行动中"),at(625,346),13,cream,145);
     }
 
-    asset(hud,"raider",at(enemyX+27,341),{40,40});
-    write(hud,skin,"掠夺者  "+to_string(v.enemy.health)+"/"+to_string(enemyMax),at(enemyX+105,333),14);
+    const auto center = at(enemyX+27,341);
+    if (enemy.type == adventure::EnemyType::Raider) {
+        asset(hud,"raider",center,{40,40});
+    } else {
+        // Use the same texture as the world sprite, cropped to the driver's face.
+        auto* face = Sprite::create(string("train/")+enemy.image,enemy.portrait);
+        if (face) {
+            face->setScale(40.f/face->getContentSize().width);
+            face->setPosition(center);
+            hud->addChild(face);
+        }
+    }
+    write(hud,skin,enemy.name+"  "+to_string(v.enemy.health)+"/"+to_string(enemyMax),
+          at(enemyX+(coop ? 109.f : 116.f),333),14,cream,coop ? 109.f : 130.f);
     bar(draw,enemyX+53,346,103,v.enemy.health,enemyMax,before ? before->enemy.health : v.enemy.health,true);
     if (auto* poison = picture(hud,"train/icons/poison-bottle.png",at(898,333),{16,16}))
         poison->setColor(green);
@@ -255,12 +268,14 @@ void status(Node* hud, const Skin& skin, const View& v, int enemyMax, const View
     write(hud,skin,"盾 "+to_string(v.enemy.shield),at(914,347),13);
 }
 
-void turn(Node* hud, const Skin& skin, const View& v) {
+void turn(Node* hud, const Skin& skin, const View& v, const EnemyArt& enemy) {
     asset(hud,"round",at(480,30),{153,48});
     write(hud,skin,"第 "+to_string(v.round)+" 回合",at(480,30),17,cream,102);
     if (v.intent) {
-        asset(hud,"intent",at(826,103),{216,67});
-        write(hud,skin,"攻击"+actorName(v,v.intent->target)+"  "+to_string(v.intent->damage),at(847,89),17);
+        const float y = enemy.intentY;
+        asset(hud,"intent",at(enemy.centerX,y),{216,67});
+        write(hud,skin,"攻击"+actorName(v,v.intent->target,enemy.name)+"  "+to_string(v.intent->damage),
+              at(enemy.centerX+21,y-14),17,cream,164);
     }
 }
 

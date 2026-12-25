@@ -1,5 +1,4 @@
 #include "app/battle_session.h"
-#include "adventure/raider_behavior.h"
 
 #include <algorithm>
 #include <limits>
@@ -93,7 +92,7 @@ BattleHost::BattleHost(Deliver deliver, Starter starter)
     : deliver_(std::move(deliver)), starter_(std::move(starter)) {}
 
 Error BattleHost::start(Id local, std::vector<Seat> seats, std::uint32_t seed,
-                        TrainCondition train) {
+                        TrainCondition train, adventure::EnemyType enemyType) {
     if (fight_) return Error::AlreadyStarted;
     if (train.openingShield < 0 || seats.empty() || seats.size() > 2 || last_ == std::numeric_limits<Id>::max() ||
         std::none_of(seats.begin(), seats.end(), [local](const Seat& s) { return s.playerId == local; }))
@@ -129,10 +128,10 @@ Error BattleHost::start(Id local, std::vector<Seat> seats, std::uint32_t seed,
             }
             setup.players.push_back(std::move(player));
         }
+        adventure::configureEnemy(setup, enemyType, 1);
     } catch (const std::invalid_argument&) {
         return Error::InvalidSetup;
     }
-    adventure::configureRaider(setup, 1);
     auto candidate = std::make_unique<battle::Battle>();
     auto opening = candidate->start(setup);
     if (opening.error != Error::None) return opening.error;
