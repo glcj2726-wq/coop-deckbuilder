@@ -92,8 +92,8 @@ auto reply = fight.start(setup);
 - 催化牌只能有一个效果，类型为 `EffectType::Detonate`，目标为 `Recipient::SelectedEnemy`。在当前出牌者的 `PlayerAbility::catalyst(const Unit&)` 中调用 `Loadout::catalyst(enemy)`。保留空结果，合法请求映射为 `AbilityChange::Detonate`，目标不变，遗物来源留空。不能通过被动 `onEvent` 触发。
 - 牌定义和请求的 `amount` 都填每层伤害，两者须一致。`CardView.effects` 和 `playedEffects` 给出清毒前计算的总伤害，展示时不再乘毒层。每层 2 点时，6 层毒、4 点盾会清空毒和盾，再扣 8 点生命。
 - 核心先检查行动阶段、手牌归属、能量和目标。零毒、缺少能力或能力拒绝时返回 `ConditionNotMet`，非法请求或回调异常返回 `InvalidAbilityPlan`。失败不扣费、不移牌、不推进版本。
-- 界面为 ID 8 预留插图与牌面说明。手牌直接显示 `CardView` 中的催化总伤害（抵盾前），零毒时禁止选牌。正式目录和初始牌组仍由内容模块维护。
-- [网络编解码](../src/network/wire.cpp)已支持 `EffectType::Detonate` 和 `Error::ConditionNotMet`。[网络测试](../tests/network_wire_tests.cpp)覆盖手牌预览、拒绝回执的往返和越界校验。正式催化牌入池后仍需实测双端出牌。
+- 研究员初始牌组和战后奖励池已包含毒素催化（ID 8）。手牌直接显示 `CardView` 中的催化总伤害（抵盾前），零毒时禁止选牌。正式目录和初始牌组仍由内容模块维护。
+- [网络编解码](../src/network/wire.cpp)已支持 `EffectType::Detonate` 和 `Error::ConditionNotMet`。[网络测试](../tests/network_wire_tests.cpp)覆盖手牌预览、拒绝回执的往返和越界校验。双端出牌时核对清毒、抵盾和战果。
 
 ## 已实现 · 敌人意图
 
@@ -123,15 +123,15 @@ auto reply = fight.start(setup);
 
 ## 已实现 · 单人冒险调用一场战斗
 
-调用 [`createAdventureBattleScene(seat, train, seed, onFinished, enemyType)`](../src/app/battle_scene.h)。配置非法或回调为空会返回 `nullptr`，调用方应先判空再切换场景。玩家点击「继续冒险」或「结束冒险」后，游戏主线程按值回传一次 `battle::Result`。冒险模块据此决定发奖、进入下一战或结束本局。
+调用 [`createAdventureBattleScene(seat, train, seed, onFinished, enemyType)`](../src/app/battle_scene.h)。配置非法或回调为空会返回 `nullptr`，调用方应先判空再切换场景。普通战获胜显示「继续冒险」，首领战获胜显示「查看结算」，战败显示「结束冒险」。玩家点击后，游戏主线程按值回传一次 `battle::Result`。冒险模块据此决定发奖、进入下一战或结束本局。
 
 每场只有一个敌人。`createAdventureBattleScene` 和 `BattleHost::start(localId, seats, seed, train, enemyType)` 的末参都可省略，默认 `adventure::EnemyType::Raider`。指定 `TrackBreaker`（破轨手）或 `ArmoredCommander`（装甲指挥官）时，战斗场景按类型选择显示，单位编号仍用于出牌目标。房间沿用默认掠夺者，协议未增加种类字段。
 
-[临时配置](../src/adventure/enemy.h) 的 `adventure::configureEnemy(setup, type, enemyId)` 目前三种均委托给 `configureRaider`。冒险负责人可在这里替换第二种敌人和首领的配置。保留传入的单位编号，清空固定意图，按场创建策略。类型和站点、种子、生命值无绑定关系。
+[`adventure::configureEnemy(setup, type, enemyId)`](../src/adventure/enemy.cpp) 按种类配置生命、开局盾和独立选招策略，保留单位编号并清空固定意图。掠夺者沿用 `configureRaider`。
 
 - [`app::Seat`](../src/app/battle_session.h) 的 `progress` 传剩余生命和完整牌组，遗物放在 `equipment`。牌组由冒险模块保存，不从战斗结束时的手牌重建。
 - `app::TrainCondition{8, 12, 10}` 表示耐久 8、上限 12、本战开局护盾 10。第三项默认为 0，不能为负。开局盾先于遗物生效，叠加废旧装甲后为 16，剩余旧盾在下回合清除。
-- [`session.adventure_entry`](../tests/session_tests.cpp) 验证跨战传参。主菜单的[两战护送](../src/adventure/adventure_scene.cpp)沿用默认掠夺者。通过 `session.enemy_selection` 可复验敌人编号、三种开局和非法类型拒绝。
+- [`session.adventure_entry`](../tests/session_tests.cpp) 验证跨战传参。主菜单的[三战护送](../src/adventure/adventure_scene.cpp)依次对战掠夺者、破轨手和装甲指挥官。通过 `session.enemy_selection` 可复验敌人编号、三种开局和非法类型拒绝。
 
 ## 后续交接约定
 
@@ -139,7 +139,7 @@ auto reply = fight.start(setup);
 
 ### 谁保存什么
 
-- **冒险流程**保存跨战斗的车况、角色、牌组、遗物和进度。可先用固定两战与中间站验证交接，完整章节由冒险模块提供。
+- **冒险流程**保存跨战斗的车况、角色、牌组、遗物和进度。前两战获胜后各选一张奖励牌，再选维修或补给。第二站另有急救，击败首领后到站。
 - **战斗核心**保存本场玩家、列车、敌人、牌堆、能量、状态和阶段。每个玩家有独立 ID、手牌、牌堆和能量。列车是共享目标。
 - **内容模块**提供角色、卡牌和遗物定义。卡牌定义 ID 表示牌种，实例 ID 区分同名的两张牌。出牌用实例 ID，界面排序变化不影响选牌。
 - **冒险负责人**负责敌人配置和意图决策。当前意图只有目标和伤害，战况变化可影响下一回合选招。若以后允许改变已预告的行动，需要明确的更新或取消事件。
@@ -205,7 +205,7 @@ auto error = game.start(11, {{11, 2}, engineer}, 2026, {10, 12});
 | 选了队友的牌、能量不足，或对敌人使用列车专用牌 | 分别拒绝并说明原因。手牌、能量、车况不变，无遗物触发 |
 | 首战后列车剩 8/12，战后选牌后为 11 张，从此状态分别测试两站 | 按 #30 试玩参数，维修站后为 12/12、11 张，补给站后为 8/12、12 张。新牌不保证起手抽到 |
 | 同一客户端重发已处理的请求，或玩家冒用队友 ID | 重发不重复扣费，冒用被拒绝。双方看到相同的列车状态和战斗结果 |
-| 第二战获胜到站，另一次途中失败，分别重开 | 两次都能看到结算，重开后恢复初始车况和牌组，清除上局事件 |
+| 第二战获胜后选牌、进站，再击败首领。另一次途中失败，分别重开 | 未补给时首领战有 12 张牌，每次补给多 1 张。胜败均能结算，重开后恢复初始生命、车况和牌组，清除上局事件 |
 
 ## 尚待确认
 
