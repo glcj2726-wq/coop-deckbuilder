@@ -28,7 +28,7 @@
 
 ## 复现步骤
 
-Win32 Release 三战的洗牌种子依次为 2026、2027、2028。以下为 MSVC 19.51 的实测样例，每轮出牌后结束回合。不同版本的标准库可能产生不同牌序，奖励也会影响后两战的手牌。要复验指定首手，可在构建后运行 `.\build\tests\Release\adventure_flow_tests.exe real_battles` 和 `.\build\tests\Release\adventure_flow_tests.exe fragile_train`。仅这两项测试预设首战牌序，游戏仍正常洗牌。
+Win32 Release 三战的洗牌种子依次为 2026、2027、2028。以下为 MSVC 19.51 的实测样例，每轮出牌后结束回合。不同版本的标准库可能产生不同牌序，奖励也会影响后两战的手牌。要复验指定首手，可在构建后运行 `.\build\tests\Release\adventure_flow_tests.exe real_battles` 和 `.\build\tests\Release\adventure_flow_tests.exe fragile_train`。这两项测试预设首战牌序，游戏仍正常洗牌。
 
 **工程师验收第一站**。按 [#30 的样例](https://github.com/glcj2726-wq/coop-deckbuilder/issues/30#issuecomment-8059962451)，第一轮打重炮和加固车厢，第二轮打掩护射击和毒气弹，第三轮打射击。剩 5 生命、8/12 耐久。进维修站后耐久 12/12，进补给站后仍为 8/12。第二战首轮直接结束，站点盾抵消首击。第二轮再直接结束，两条路线均剩 1 生命，破轨手下一招打列车 8 点。
 
@@ -44,7 +44,12 @@ Win32 Release 三战的洗牌种子依次为 2026、2027、2028。以下为 MSVC
 
 [冒险界面](adventure_scene.cpp) 将本关的种子和敌人类型传给 `createAdventureBattleScene`。[敌人配置](enemy.cpp) 保留传入的单位编号，每场单独创建选招策略。跨战通过 `Seat.progress`、`Seat.equipment` 和 `TrainCondition` 传递完整牌组、生命、遗物和车况。普通护盾、零件和手牌在下一战重新计算。
 
-运行 `.\scripts\build.ps1 -TestsOnly` 后，可用 `.\build\tests\Release\adventure_flow_tests.exe chapter` 复验固定奖励种子 1 下的两角色四条路线。该用例使用真实战斗会话，研究员优先补加固车厢，毒层足够时使用催化。其他关键用例见[选招测试](../../tests/adventure_tests.cpp)和[冒险流程测试](../../tests/run_tests.cpp)。
+运行 `.\scripts\build.ps1 -TestsOnly` 后，分别执行以下两项[整章测试](../../tests/run_tests.cpp)。两项都遍历工程师和研究员，路线顺序为维修维修、维修补给、补给维修、补给补给。
+
+- `.\build\tests\Release\adventure_flow_tests.exe chapter` 用测试专用的开局工厂恢复已有生命与完整牌组，核心逐战校验预设牌序。工程师需要两次普通战奖励均能选择毒气弹，测试在开战前用临时副本从最多 128 个奖励种子中匹配合法选项，不按战斗结果筛选。八种组合都必须三战获胜，研究员还要真正打出催化并核对清毒和伤害。
+- `.\build\tests\Release\adventure_flow_tests.exe shuffled_chapter` 用奖励种子 1、正式跨战入口和实际洗牌，按手牌选择操作。不同标准库可能发出不同手牌。核对到达的关卡、生命、牌组、车况、急救与终局，失败时还要验证失败原因、停止发奖及重开。
+
+两种测试都不改变游戏的洗牌或奖励。选招边界见[敌人测试](../../tests/adventure_tests.cpp)。
 
 | CTest 用例 | 检查内容 |
 | --- | --- |

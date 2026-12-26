@@ -26,7 +26,7 @@ void rewards() {
     for (const Id role : {1u, 2u}) {
         const auto pool = content::rewardPool(content::roleFromId(role));
         std::set<Id> seen;
-        bool offeredAgain = false;
+        bool offeredAgain = false, firstPickReturns = false;
         for (unsigned seed = 0; seed < 32; ++seed) {
             Run run({player, role, {Relic::Battery}}, seed);
             const auto first = run.revision();
@@ -78,13 +78,16 @@ void rewards() {
             CHECK(run.pick(run.revision(), latest));
             CHECK(run.visit(run.revision(), Station::Supply));
             verify();
-            CHECK(std::find(run.choices().begin(), run.choices().end(), latest) == run.choices().end());
+            for (Id id : run.choices()) {
+                CHECK(id != latest);
+                firstPickReturns |= id == offers[0];
+            }
             CHECK(run.pick(run.revision(), run.choices().front()));
             CHECK(run.seat().progress->deck.size() == 14 && run.stations().size() == 2);
             CHECK(run.finishBattle(run.revision(), win(8)));
             CHECK(run.outcome() == Outcome::Victory && run.step() == Step::Summary);
         }
-        CHECK(seen.size() == pool.size() && offeredAgain);
+        CHECK(seen.size() == pool.size() && offeredAgain && firstPickReturns);
     }
 }
 
@@ -173,10 +176,14 @@ void restart() {
 
 // Scripted first fights must not rely on a particular MSVC shuffle implementation.
 // Battle::start checks the preset against the real starter deck.
-app::BattleHost::Starter openingOrder(Id roleId, std::vector<Id> order) {
+app::BattleHost::Starter openingOrder(const app::Seat& seat, std::vector<Id> order) {
     if (order.empty()) return {};
-    return [roleId, order = std::move(order)](content::Role, Id id) {
-        auto starter = content::makeStarter(id, roleId);
+    return [seat, order = std::move(order)](content::Role, Id id) {
+        auto starter = content::makeStarter(id, seat.roleId);
+        if (seat.progress) {
+            starter.unit.health = seat.progress->health;
+            starter.deck = seat.progress->deck;
+        }
         starter.preset = order;
         return starter;
     };
@@ -189,9 +196,13 @@ struct Fight {
     app::Number request = 0;
     explicit Fight(const Run& run, std::vector<Id> preset = {})
         : host([this](app::Update u) { last = std::move(u); },
-               openingOrder(run.seat().roleId, std::move(preset))) {
+               openingOrder(run.seat(), preset)) {
         const auto& current = run.encounter();
-        CHECK(host.start(player, {run.seat()}, current.seed, run.train(), current.enemy) == battle::Error::None);
+        auto seat = run.seat();
+        // Progress normally takes precedence over Starter. Only the ordered fixture
+        // restores it inside Starter so Battle can validate the entire permutation.
+        if (!preset.empty()) seat.progress.reset();
+        CHECK(host.start(player, {seat}, current.seed, run.train(), current.enemy) == battle::Error::None);
     }
     const battle::View& view() const { return last.reply.state.value(); }
     void action(std::optional<app::Play> play = std::nullopt) {
@@ -295,54 +306,145 @@ void fragileTrain() {
     CHECK(run.train().current == 0 && run.stations().size() == 1 && run.rewards().size() == 2);
 }
 
-// Exercise the actual sessions, including the researcher's new catalyst and the
-// complete shuffled deck after both rewards, without predicting the next draw.
-void chapter() {
-    for (const Id role : {1u, 2u}) {
-        for (const auto first : {Station::Repair, Station::Supply}) {
-            for (const auto second : {Station::Repair, Station::Supply}) {
-                Run run({player, role}, 1);
+// The engineer script needs two gas cards from ordinary victories. Locate
+// legal offers before playing, without probing any battle, hand or outcome.
+// Supply picks are extra cards and never part of the scripted prefix.
+Run fixedRun(Id role, Station first) {
+    if (role == 2) return Run({player, role}, 1);
+    for (unsigned seed = 0; seed < 128; ++seed) {
+        Run initial({player, role}, seed);
+        auto offers = initial;
+        CHECK(offers.finishBattle(offers.revision(), win(8)));
+        if (!offers.pick(offers.revision(), 5)) continue;
+        CHECK(offers.visit(offers.revision(), first));
+        if (first == Station::Supply) chooseReward(offers);
+        CHECK(offers.finishBattle(offers.revision(), win(8)));
+        if (offers.pick(offers.revision(), 5)) return initial;
+    }
+    throw std::runtime_error("could not obtain two legal gas rewards");
+}
+
+std::vector<Id> chapterOrder(const Run& run) {
+    const auto stage = run.battleIndex();
+    const bool engineer = run.seat().roleId == 1;
+    std::vector<Id> order;
+    if (engineer) {
+        if (stage == 0) order = {2,4,3,4, 6,5,4,3, 1,1};
+        if (stage == 1) order = {5,5,1,3, 2,1,3,4, 6,4,4};
+        if (stage == 2) order = {5,5,5,4, 2,1,3,4, 6,1,3,4};
+    } else {
+        if (stage == 0) order = {2,5,1,8, 7,3,3,4, 5,5};
+        if (stage == 1) order = {5,5,1,3, 2,3,4,7, 5,8};
+        if (stage == 2) order = {5,5,5,4, 7,8,3,3, 2,1};
+    }
+    auto remaining = stage ? run.seat().progress->deck : run.character().deck;
+    for (Id id : order) {
+        const auto found = std::find(remaining.begin(), remaining.end(), id);
+        CHECK(found != remaining.end());
+        remaining.erase(found);
+    }
+    order.insert(order.end(), remaining.begin(), remaining.end());
+    return order;
+}
+
+void playOrdered(Fight& fight, Id role, std::size_t stage) {
+    if (role == 1) {
+        if (stage == 0) {
+            fight.play(2); fight.play(4); fight.action();
+            fight.play(6); fight.play(5); fight.action();
+            fight.play(1); fight.play(1);
+        } else {
+            fight.play(5); fight.play(5); fight.play(stage == 1 ? 1 : 5); fight.action();
+            fight.play(2); fight.play(1); fight.action();
+            if (stage == 2) { fight.play(6); fight.play(1); }
+        }
+    } else if (stage == 0) {
+        fight.play(2); fight.play(5); fight.action();
+        fight.play(7); fight.action();
+    } else {
+        fight.play(5); fight.play(5); fight.play(stage == 1 ? 1 : 5); fight.action();
+        if (stage == 1) { fight.play(2); fight.action(); }
+        else fight.play(7);
+        const auto before = fight.view().enemy;
+        CHECK(before.poison > 0 && before.shield == 0);
+        fight.play(content::catalystId);
+        CHECK(fight.view().enemy.poison == 0);
+        CHECK(fight.view().enemy.health == (std::max)(0, before.health - 2 * before.poison));
+        if (stage == 2) { fight.action(); fight.play(2); }
+    }
+    CHECK(fight.last.reply.result && fight.last.reply.result->outcome == Outcome::Victory);
+}
+
+void playShuffled(Fight& fight) {
+    for (int action = 0; !fight.last.reply.result; ++action) {
+        CHECK(action < 100);
+        const auto& v = fight.view();
+        if (v.enemy.poison >= v.enemy.health) {
+            fight.action();
+        } else if (v.enemy.poison >= 3 && v.energy && std::any_of(v.hand.begin(), v.hand.end(),
+                       [](const auto& c) { return c.card.definition == content::catalystId; })) {
+            fight.play(content::catalystId);
+            CHECK(fight.view().enemy.poison == 0);
+        } else if (const auto* pick = simulation::choose(v, true)) {
+            fight.play(pick->card.definition);
+        } else {
+            fight.action();
+        }
+    }
+}
+
+void chapter(bool shuffled) {
+    for (Id role : {1u, 2u}) {
+        for (auto first : {Station::Repair, Station::Supply}) {
+            for (auto second : {Station::Repair, Station::Supply}) {
+                auto run = shuffled ? Run({player, role}, 1) : fixedRun(role, first);
                 const Station route[] = {first, second};
-                bool catalyzed = false;
                 for (std::size_t index = 0; index < 3; ++index) {
                     CHECK(run.battleIndex() == index && run.step() == Step::Battle);
-                    Fight fight(run);
+                    Fight fight(run, shuffled ? std::vector<Id>{} : chapterOrder(run));
                     const auto& start = fight.view();
                     CHECK(start.enemy.health == (index == 0 ? 28 : index == 1 ? 36 : 50));
                     CHECK(start.enemy.shield == (index == 2 ? 6 : 0));
                     CHECK(start.train.shield == (index == 0 ? 0 : 10));
+                    CHECK(start.train.health == run.train().current);
                     CHECK(start.hand.size() + start.drawCount == 10 + run.rewards().size());
                     CHECK(start.player.health == (index ? run.seat().progress->health : 14));
-                    for (int action = 0; !fight.last.reply.result; ++action) {
-                        CHECK(action < 100);
-                        const auto& v = fight.view();
-                        if (v.enemy.poison >= v.enemy.health) {
-                            fight.action();
-                        } else if (v.enemy.poison >= 3 && v.energy && std::any_of(v.hand.begin(), v.hand.end(),
-                                [](const auto& c) { return c.card.definition == content::catalystId; })) {
-                            fight.play(content::catalystId);
-                            CHECK(fight.view().enemy.poison == 0);
-                            catalyzed = true;
-                        } else if (const auto* pick = simulation::choose(v, true)) {
-                            fight.play(pick->card.definition);
-                        } else {
-                            fight.action();
-                        }
+                    std::cout << "role=" << role << " stage=" << index+1
+                              << " cards=" << start.hand.size()+start.drawCount
+                              << " startHP=" << start.player.health;
+                    if (shuffled) playShuffled(fight);
+                    else playOrdered(fight, role, index);
+                    const auto& result = fight.last.reply.result.value();
+                    std::cout << " life=" << result.playerHealth << " train=" << result.durability
+                              << " rounds=" << fight.view().round << '\n';
+                    const auto ticket = run.revision();
+                    CHECK(run.finishBattle(ticket, result) && !run.finishBattle(ticket, result));
+                    CHECK(run.seat().progress->health == result.healthByPlayer.at(player));
+                    if (result.outcome != Outcome::Victory) {
+                        CHECK(shuffled && run.step() == Step::Summary && run.outcome() == result.outcome);
+                        CHECK((result.outcome == Outcome::TrainLost && result.durability == 0) ||
+                              (result.outcome == Outcome::PlayerLost && result.playerHealth == 0));
+                        CHECK(run.choices().empty() && run.stations().size() == index);
+                        break;
                     }
-                    const auto& result = *fight.last.reply.result;
-                    std::cout << "role=" << role << " stage=" << index+1 << " life=" << result.playerHealth
-                              << " train=" << result.durability << " rounds=" << fight.view().round << '\n';
-                    CHECK(result.outcome == Outcome::Victory && run.finishBattle(run.revision(), result));
+                    CHECK(fight.view().enemy.health == 0);
                     if (index == 2) break;
                     CHECK(run.step() == Step::Reward);
-                    chooseReward(run);
+                    if (!shuffled && role == 1) CHECK(run.pick(run.revision(), 5));
+                    else chooseReward(run);
                     CHECK(run.visit(run.revision(), route[index]));
                     if (route[index] == Station::Supply) chooseReward(run);
+                    CHECK(run.seat().progress->health == (index == 0 ? result.playerHealth :
+                          (std::min)(14, result.playerHealth + 6)));
                 }
-                CHECK(run.step() == Step::Summary && run.outcome() == Outcome::Victory);
-                CHECK(run.seat().progress->deck.size() == 12u + (first == Station::Supply) + (second == Station::Supply));
-                CHECK((run.stations() == std::vector<Station>{first, second}));
-                if (role == 2 && first == Station::Supply && second == Station::Supply) CHECK(catalyzed);
+                CHECK(run.step() == Step::Summary && run.outcome());
+                if (!shuffled || run.outcome() == Outcome::Victory) {
+                    CHECK(run.outcome() == Outcome::Victory);
+                    CHECK(run.seat().progress->deck.size() == 12u + (first == Station::Supply) + (second == Station::Supply));
+                    CHECK((run.stations() == std::vector<Station>{first, second}));
+                }
+                CHECK(run.restart(run.revision()));
+                CHECK(!run.seat().progress && run.rewards().empty() && run.battleIndex() == 0);
             }
         }
     }
@@ -357,7 +459,8 @@ int main(int argc, char** argv) {
         else if (test == "restart") restart();
         else if (test == "real_battles") realBattles();
         else if (test == "first_aid") firstAid();
-        else if (test == "chapter") chapter();
+        else if (test == "chapter") chapter(false);
+        else if (test == "shuffled_chapter") chapter(true);
         else if (test == "fragile_train") fragileTrain();
         else return 2;
     } catch (const std::exception& e) {

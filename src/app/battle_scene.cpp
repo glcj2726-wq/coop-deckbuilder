@@ -415,15 +415,22 @@ class BattleScene final : public SessionBattleScene {
             health += roleName(player.roleId)+" "+to_string(hp)+"    ";
         }
         text(health+"列车 "+to_string(result.durability),485,455,18);
-        text(local_ ? "种子 "+to_string(local_->seed) : "战斗 "+to_string(v.battleId),485,495,15);
+        // Each adventure encounter has its own host, so its battle ID is not a stage number.
+        if (local_) text("种子 "+to_string(local_->seed),485,495,15);
+        else if (returnToRoom_) text("战斗 "+to_string(v.battleId),485,495,15);
+        else text("本场共 "+to_string(v.round)+" 回合",485,495,15);
         if (local_) {
             button(674,495,134,"返回主菜单",[] {
                 Director::getInstance()->replaceScene(createMenuScene());
             });
             cockpit::lever(hud_,skin_,"重新开始",true,[this]{ restart(); });
         } else if (returnToRoom_) cockpit::lever(hud_,skin_,"返回房间",true,returnToRoom_);
-        else cockpit::lever(hud_,skin_,result.outcome == Outcome::Victory ? "继续冒险" : "结束冒险",
-                            static_cast<bool>(onFinished_),[this]{ finishAdventure(); });
+        else {
+            const bool boss = opponent_.type == adventure::EnemyType::ArmoredCommander;
+            const char* action = result.outcome != Outcome::Victory ? "结束冒险" :
+                                 boss ? "查看结算" : "继续冒险";
+            cockpit::lever(hud_,skin_,action,static_cast<bool>(onFinished_),[this]{ finishAdventure(); });
+        }
     }
 
     void finishAdventure() {
