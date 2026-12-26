@@ -21,6 +21,13 @@ class LoadoutAdapter final : public battle::PlayerAbility {
 public:
     explicit LoadoutAdapter(Loadout kit) : kit_(std::move(kit)) {}
 
+    std::optional<battle::AbilityRequest> catalyst(const battle::Unit& enemy) const override {
+        const auto request = kit_.catalyst(enemy);
+        if (!request) return std::nullopt;
+        return battle::AbilityRequest{battle::AbilityChange::Detonate, request->target,
+                                      request->amount, std::nullopt};
+    }
+
     battle::AbilityPlan onEvent(const battle::AbilityContext& s,
                                 const battle::Event& event) const override {
         const auto plan = kit_.onEvent({s.owner.actor, s.train.actor, s.enemy.actor,

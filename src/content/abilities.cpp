@@ -32,7 +32,7 @@ int catalystPreview(int poison) {
 }
 
 Label catalystLabel() {
-    return {"毒素催化", "消耗敌人全部毒层，每层造成 2 点普通伤害。无毒时不能使用。", "card.8"};
+    return {"毒素催化", "有毒时清空全部毒层，每层造成 2 点伤害（可抵盾）", "card.8"};
 }
 
 Label cardLabel(Id id, const std::vector<Effect>& preview) {
@@ -42,6 +42,7 @@ Label cardLabel(Id id, const std::vector<Effect>& preview) {
         if (!label.description.empty()) label.description += "，";
         const auto n = std::to_string(e.amount);
         switch (e.type) {
+        case EffectType::Detonate: return catalystLabel();
         case EffectType::Damage: label.description += "对敌人造成 " + n + " 点伤害"; break;
         case EffectType::Poison: label.description += "对敌人施加 " + n + " 层中毒"; break;
         case EffectType::Shield:
