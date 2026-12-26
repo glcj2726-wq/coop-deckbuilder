@@ -262,6 +262,13 @@ void BattleEffects::accept(const Reply& reply,const View* previous) {
         } else if (e.type==Type::Health && e.after>e.before) {
             later(delay,[this,e]{effect(e.target,e.after-e.before,1);});
             delay+=0.13f;
+        } else if (e.type==Type::Poison && e.card && e.before>0 && e.after==0) {
+            later(delay,[this,e] {
+                const auto at=body(e.target);
+                sparks(at,true);
+                text("催化 · 清毒 "+std::to_string(e.before),at+Vec2(-83,38),{182,247,101},20);
+            });
+            delay+=0.18f;
         } else if (e.type==Type::Poison && e.after>e.before) {
             later(delay,[this,e]{effect(e.target,e.after-e.before,2);});
             delay+=0.12f;

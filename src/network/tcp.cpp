@@ -3,6 +3,7 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <chrono>
 #include <stdexcept>
 
 namespace
@@ -141,7 +142,7 @@ namespace net
         return true;
     }
 
-    void Peer::connectTo(const std::string &ipv4, unsigned short number)
+    void Peer::connectTo(const std::string &ipv4, unsigned short number, const std::atomic_bool* cancelled)
     {
         if (listener != invalid || connected())
             throw std::runtime_error("Already active");
@@ -152,6 +153,7 @@ namespace net
         if (InetPtonA(AF_INET, ipv4.c_str(), &address.sin_addr) != 1)
             throw std::runtime_error("Invalid IPv4 address");
 
+        if (cancelled && cancelled->load()) throw std::runtime_error("Cancelled");
         PendingSocket client;
         client.nonblocking();
         if (connect(client.handle, reinterpret_cast<sockaddr *>(&address), sizeof(address)) ==
@@ -160,13 +162,20 @@ namespace net
             if (WSAGetLastError() != WSAEWOULDBLOCK)
                 throw std::runtime_error("Cannot connect");
 
-            fd_set ready{};
-            FD_SET(client.handle, &ready);
-            fd_set failed = ready;
-            timeval timeout{3, 0};
-            check(select(0, nullptr, &ready, &failed, &timeout), "select");
-            if (!FD_ISSET(client.handle, &ready) || FD_ISSET(client.handle, &failed))
-                throw std::runtime_error("Connection refused or timed out");
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            for (;;) {
+                if (cancelled && cancelled->load()) throw std::runtime_error("Cancelled");
+                fd_set ready{};
+                FD_SET(client.handle, &ready);
+                fd_set failed = ready;
+                timeval timeout{0, 50000};
+                check(select(0, nullptr, &ready, &failed, &timeout), "select");
+                if (FD_ISSET(client.handle, &failed))
+                    throw std::runtime_error("Connection refused");
+                if (FD_ISSET(client.handle, &ready)) break;
+                if (std::chrono::steady_clock::now() >= until)
+                    throw std::runtime_error("Connection timed out");
+            }
         }
         peer = client.release();
     }

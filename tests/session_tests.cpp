@@ -1,4 +1,5 @@
 #include "app/battle_session.h"
+#include "app/battle_inspection.h"
 
 #include <algorithm>
 #include <iostream>
@@ -78,6 +79,86 @@ struct Room {
         }
     }
 };
+
+void personalPiles() {
+    using T = battle::EventType;
+    app::PersonalPiles piles;
+    piles.open({6, 2, 1, 2, 1, 5, 3});
+    battle::View v{};
+    v.player.actor={battle::Kind::Player,engineer};
+    v.drawCount=4;
+    v.discardCount=1;
+    v.hand={{{2,44},2,{},{}}, {{5,45},1,{},{}}};
+    const battle::Actor peer{battle::Kind::Player,researcher};
+    piles.observe(v,{{1,T::Discarded,peer,peer,0,0,battle::Card{7,99}},
+                     {2,T::Discarded,v.player.actor,v.player.actor,0,0,battle::Card{1,33}}});
+    const app::CardCounts rest{{1,1},{2,1},{3,1},{6,1}};
+    CHECK(piles.complete() && piles.draw()==rest);
+    CHECK(piles.discard().size()==1 && piles.discard().at(1)==1);
+    piles.observe(v,{{3,T::Shuffled,{},peer}});
+    CHECK(piles.draw()==rest && piles.discard().at(1)==1);
+    v.discardCount=0;
+    v.drawCount=5;
+    piles.observe(v,{});
+    CHECK(!piles.complete()); // No fabricated details after a missed event.
+    piles.observe(v,{{4,T::Shuffled,{},v.player.actor}});
+    CHECK(piles.complete() && piles.discard().empty() && piles.draw().at(1)==2);
+    piles.open({7,7});
+    v.hand.clear();
+    v.drawCount=2;
+    piles.observe(v,{});
+    CHECK(piles.complete() && piles.draw().size()==1 && piles.draw().at(7)==2);
+    // Follow two real, filtered streams across end-turn discard and a mid-draw shuffle.
+    Room room;
+    // Keep the train out of the raider's lethal second-round threshold.
+    CHECK(room.game.start(researcher, {{researcher,2},{engineer,1}},2026,{12,12,10})==Error::None);
+    room.flush(true);
+    app::PersonalPiles left, right;
+    const auto& roster=content::catalog().characters;
+    left.open(roster.at(content::Role::Engineer).deck);
+    right.open(roster.at(content::Role::Researcher).deck);
+    const auto checkDeck = [](app::PersonalPiles& list,const Client& c) {
+        list.observe(c.view(),c.last().reply.events);
+        CHECK(list.complete());
+        app::CardCounts actual=list.draw(), expected;
+        for (auto [id,n] : list.discard()) actual[id]+=n;
+        for (auto card : c.view().hand) ++actual[card.card.definition];
+        for (auto id : content::catalog().characters.at(content::roleFromId(*c.view().roleId)).deck)
+            ++expected[id];
+        CHECK(actual==expected);
+    };
+    for (int turn=0;turn<=4;++turn) {
+        if (turn) room.end(turn%2 ? room.eng : room.res);
+        checkDeck(left,room.eng);
+        checkDeck(right,room.res);
+    }
+    CHECK(room.eng.view().round==3 && room.res.view().round==3);
+    CHECK(left.discard().empty() && right.discard().empty());
+    CHECK(!left.draw().count(7) && !right.draw().count(6));
+}
+
+void cardPreview() {
+    using namespace battle;
+    View v{};
+    v.energy=2;
+    v.enemy.poison=6;
+    v.enemy.shield=4;
+    CardView item{{8,97},1,{enemy},{{EffectType::Detonate,Recipient::SelectedEnemy,12}}};
+    const auto data=app::inspect(item,v);
+    CHECK(data.unavailable.empty());
+    CHECK(data.detail.find("12")!=std::string::npos && data.compact.find("12")!=std::string::npos);
+    CHECK(data.detail.find("24")==std::string::npos);
+    item.effects.front().amount=9; // UI must use this preview, even when it differs from the sample rule.
+    CHECK(app::inspect(item,v).detail.find("9")!=std::string::npos);
+    v.enemy.poison=0;
+    item.effects.front().amount=0;
+    CHECK(!app::inspect(item,v).unavailable.empty());
+    CHECK(app::inspect(item,v).compact.find("0")==std::string::npos);
+    item={{6,21},2,{enemy},content::catalog().definitions.at(6).effects};
+    v.energy=1;
+    const auto cover=app::inspect(item,v);
+    CHECK(!cover.unavailable.empty() && cover.compact.find('\n')!=std::string::npos);
+}
 
 void enemySelection() {
     using adventure::EnemyType;
@@ -512,6 +593,7 @@ int main(int argc, char** argv) {
     const std::map<std::string, void(*)()> cases{
         {"adventure_entry", adventureEntry},
         {"loadouts", loadouts}, {"carry", carry}, {"retry", retry},
+        {"personal_piles", personalPiles}, {"card_preview", cardPreview},
         {"enemy_selection", enemySelection}, {"start", start}, {"order", order}, {"targeting", targeting},
         {"repair", repair}, {"delivery", delivery}, {"rematch", rematch}, {"finish_race", finishRace}};
     if (argc != 2 || !cases.count(argv[1])) return 2;

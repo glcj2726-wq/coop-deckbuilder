@@ -6,7 +6,9 @@
 
 ## 当前进度
 
-启动 `CoopDeckbuilder` 后点「单人护送」，选择工程师或研究员。点「查看初始牌组」可查看牌名、数量、能量和效果，返回后保留选角。「开始护送」进入两战冒险。首战胜利后选一张牌，再选维修站或补给站。第二战获胜或任一战失败后，可保留角色重新护送或返回主菜单。「双人合作」提供同机双人演示，点「换视角」轮流操作。局域网房间可通过 `CoopDeckbuilder.exe --lan` 或 [scripts/lan.cmd](scripts/lan.cmd) 打开。
+启动 `CoopDeckbuilder` 后点「单人护送」，选择工程师或研究员。点「查看初始牌组」可查看牌名、数量、能量和效果，返回后保留选角。「开始护送」进入两战冒险。首战胜利后选一张牌，再选维修站或补给站。第二战获胜或任一战失败后，可保留角色重新护送或返回主菜单。「双人合作」可进入局域网房间创建或加入，也可选同机双人演示，点「换视角」轮流操作。选角页右上角的「遗物体验」会单独开启带遗物的演示战斗。
+
+**查看战况**　点「手牌详情」「抽牌」「弃牌」或「状态」，查看当前角色的卡牌费用、效果、状态和遗物。抽牌堆按牌种显示数量，隐藏顺序。单机和同机演示点「暂停」或按 Esc 可以继续或确认返回主菜单，退出会放弃本次进度。联机查看详情时战斗照常进行。
 
 **直达战斗**  用 `--battle` 直接体验工程师，`--researcher` 体验研究员，`--coop-demo` 启动同机演示。`--seed` 或 `--demo-relics` 也可直接开战，后者为演示配置遗物。单独传 `--large` 仍从主菜单开始。
 
@@ -20,7 +22,7 @@
 | [本地战斗会话](src/app/battle_session.h) | `BattleHost` 组装单人或双人战斗，按玩家分发个人战况。支持工程师维修、三种遗物及调用方传入的跨战生命和牌组。[毒素催化](docs/INTERFACES.md)已通过核心测试，研究员的正式卡牌和角色适配尚未接入，游戏内暂时抽不到 | [会话示例](tests/session_demo.cpp) · [角色与遗物联调](tests/content_battle_tests.cpp) |
 | [冒险与敌人](src/adventure/README.md) | 掠夺者按车况选招，双人战斗中优先攻击生命最低的玩家，同血按开局顺序取首位 | [单人及双人掠夺者测试](tests/adventure_tests.cpp) |
 
-**双人联机**　构建游戏后运行 [scripts/lan.cmd](scripts/lan.cmd) 或 `CoopDeckbuilder.exe --lan`。本机可用 `scripts\lan.cmd --pair` 打开两个窗口，分别创建和加入房间。房间、选角和战斗已通过 TCP 接通，双设备验收见 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15)。完整单人章节仍待接入。分工见 [AGENTS.md](AGENTS.md)。
+**双人联机**　从主菜单进入「双人合作」下的局域网房间，或运行 [scripts/lan.cmd](scripts/lan.cmd) 或 `CoopDeckbuilder.exe --lan`。本机可用 `scripts\lan.cmd --pair` 打开两个窗口，分别创建和加入房间。房间、选角和战斗已通过 TCP 接通，双设备验收见 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15)。完整单人章节仍待接入。分工见 [AGENTS.md](AGENTS.md)。
 
 **冒险与联机**　[单场冒险入口](src/app/battle_scene.h)已支持传入列车开局护盾，玩家确认结算后回传一次战果。[两战试玩](https://github.com/glcj2726-wq/coop-deckbuilder/issues/30)已接入主菜单，`--battle` 仍直达单场调试。[局域网房间与 TCP 战斗](docs/NETWORK.md)已接入图形界面，双设备联调待完成。
 
@@ -38,7 +40,7 @@
 
 [按关卡选择敌人](src/adventure/enemy.h)已支持掠夺者、破轨手和装甲指挥官。新立绘已在独立验收程序中实测，两种新敌人暂用掠夺者的数值和行为。主菜单两战和联机仍默认对战掠夺者，正式选招和关卡安排待接入。
 
-Windows 无界面和 Win32 Release 各通过 71 项 CTest。正式程序已复验单人两战和本机双进程 TCP 联机，两台设备之间的连接仍待验证。
+Windows 无界面和 Win32 Release 各通过 73 项 CTest。正式程序已复验单人两战和本机双进程 TCP 联机，两台设备之间的连接仍待验证。
 
 **双人房间**　运行 `CoopDeckbuilder.exe --lan` 建房或输入房主 IPv4 加入。详见[图形与控制台联调步骤](docs/NETWORK.md)。
 

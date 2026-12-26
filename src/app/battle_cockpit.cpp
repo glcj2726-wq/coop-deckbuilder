@@ -158,7 +158,7 @@ void croppedArt(Node* parent, const string& path, Vec2 center, Size size) {
 
 std::string cardArt(battle::Id id) {
     static const char* files[] = {"", "01-shot", "02-cannon", "03-guard",
-                                  "04-brace", "05-gas", "06-cover", "07-corrosion"};
+                                  "04-brace", "05-gas", "06-cover", "07-corrosion", "08-catalyst"};
     if (!id || id >= std::size(files)) return {};
     return std::string("train/cards/")+files[id]+".png";
 }
@@ -304,11 +304,6 @@ void instruments(Node* hud, const Skin& skin, const View& v,const View* before) 
     needle->drawDot(Vec2::ZERO,2.f,Color4F(1,0.71f,0.24f,1));
     plate(hud,at(86,516),{109,27});
     write(hud,skin,"能量 "+to_string(v.energy)+"/3",at(86,515),16);
-    for (const auto& [y,value] : {std::pair<float,string>{416.f,"抽牌 "+to_string(v.drawCount)},
-                                 {468.f,"弃牌 "+to_string(v.discardCount)}}) {
-        plate(hud,at(193,y),{67,40});
-        write(hud,skin,value,at(193,y),14);
-    }
 }
 
 Node* handCard(Node* hud, const Skin& skin, const CardData& data, Vec2 center,

@@ -5,6 +5,7 @@
 #ifdef _WIN32
 #include "network/tcp.h"
 #include <thread>
+#include <atomic>
 #include <chrono>
 #endif
 
@@ -106,6 +107,17 @@ namespace
     {
         Peer server, client, extra;
         server.listenOn(0);
+        const std::atomic_bool cancelled{true};
+        bool stopped = false;
+        try
+        {
+            client.connectTo("127.0.0.1", server.port(), &cancelled);
+        }
+        catch (const std::runtime_error &)
+        {
+            stopped = true;
+        }
+        check(stopped && !client.connected(), "cancelled join");
         client.connectTo("127.0.0.1", server.port());
         check(server.acceptNext(), "accept");
         client.sendLine("JOIN 1");

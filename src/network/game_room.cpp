@@ -4,6 +4,8 @@
 #include "lobby_scene.h"
 #include "tcp.h"
 #include "app/battle_scene.h"
+#include "app/menu_scene.h"
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <utility>
@@ -16,11 +18,13 @@ using Clock = std::chrono::steady_clock;
 constexpr unsigned short port = 28888;
 using Socket = std::unique_ptr<Peer>;
 
-// The scheduler outlives individual scenes. Only connect runs off the Cocos thread.
-class GameRoom {
+// Only the active lobby/battle scene drives this controller. No global timer
+// survives a return to the menu. The worker owns only the address and cancel flag.
+class GameRoom : public std::enable_shared_from_this<GameRoom> {
     LobbyView ui;
     Room room;
     Socket peer;
+    std::shared_ptr<std::atomic_bool> cancelled;
     std::future<Socket> connecting;
     std::unique_ptr<BattleLink> link;
     SessionBattleScene* scene = nullptr;
@@ -29,7 +33,19 @@ class GameRoom {
     std::string target = "127.0.0.1";
     char action = 0;
 
+    void follow(cocos2d::Scene* owner) {
+        owner->schedule([self=shared_from_this()](float dt){ self->tick(dt); },
+                        0.f, "network.room");
+    }
+
+    void cancelJoin() {
+        if (cancelled) cancelled->store(true);
+        connecting = {}; // Worker polls cancellation; no callback into this scene.
+        cancelled.reset();
+    }
+
     void reset(const std::string& message) {
+        cancelJoin();
         scene = nullptr;
         link.reset();
         peer.reset();
@@ -50,6 +66,7 @@ class GameRoom {
                         [this](app::Request r){ link->submit(r); },
                         [this]{ action = 'b'; });
                     if (!scene || !scene->enter(id, u)) throw std::runtime_error("opening");
+                    follow(scene);
                     cocos2d::Director::getInstance()->replaceScene(scene);
                 } else if (!scene->receive(u)) return;
                 if (u.reply.result) finished = true;
@@ -134,8 +151,7 @@ class GameRoom {
 
     void input(char key) {
         if (key == 'x') {
-            if (!peer && !ui.busy) cocos2d::Director::getInstance()->end();
-            else reset("");
+            reset("");
             return;
         }
         if (ui.busy) return;
@@ -149,17 +165,13 @@ class GameRoom {
                 attach();
                 publish();
             } else if (key == 'j') {
-                if (connecting.valid()) {
-                    ui.message = "上次连接正在关闭，请稍后重试";
-                    redraw = true;
-                    return;
-                }
                 ui.address = target;
                 ui.busy = redraw = true;
                 ui.message = "正在连接房主…";
-                connecting = std::async(std::launch::async, [ip=target]{
+                cancelled = std::make_shared<std::atomic_bool>(false);
+                connecting = std::async(std::launch::async, [ip=target, stop=cancelled]{
                     auto client = std::make_unique<Peer>();
-                    client->connectTo(ip, port);
+                    client->connectTo(ip, port, stop.get());
                     return client;
                 });
             }
@@ -172,8 +184,8 @@ class GameRoom {
 
     void network() {
         if (connecting.valid() && connecting.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            if (!ui.busy) { connecting = {}; return; }
             peer = connecting.get();
+            cancelled.reset();
             attach();
             deadline = Clock::now() + std::chrono::seconds(5);
         }
@@ -195,13 +207,22 @@ class GameRoom {
 
 public:
     cocos2d::Scene* lobby() {
-        return createLobbyScene(ui, [this](char key, std::string address) {
+        auto* lobby = createLobbyScene(ui, [this](char key, std::string address) {
             if (key == 'j') target = address;
             action = key;
         });
+        if (lobby) follow(lobby);
+        return lobby;
     }
     GameRoom() { ui.address = target; }
+    ~GameRoom() { cancelJoin(); }
+
     void tick(float) {
+        if (action == 'x' && !peer && !ui.busy) {
+            action = 0;
+            cocos2d::Director::getInstance()->replaceScene(createMenuScene());
+            return;
+        }
         try {
             if (action) input(std::exchange(action, 0));
             network();
@@ -224,8 +245,6 @@ public:
 
 cocos2d::Scene* openRoom() {
     auto controller = std::make_shared<GameRoom>();
-    cocos2d::Director::getInstance()->getScheduler()->schedule(
-        [controller](float dt){ controller->tick(dt); }, controller.get(), 0.0f, false, "network.room");
     return controller->lobby();
 }
 }

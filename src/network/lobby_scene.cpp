@@ -64,7 +64,7 @@ public:
             button("加入房间", 722, 415, 196, 'j', click, !v.busy);
             title("输入房主的 IPv4 地址。两人在同一台电脑上可用 127.0.0.1", 624, 468, 16, cream);
         }
-        button(v.connected ? "离开房间" : v.busy ? "取消连接" : "退出", 870, 54, 128, 'x', click, true);
+        button(v.connected ? "离开房间" : v.busy ? "取消连接" : "主菜单", 870, 54, 128, 'x', click, true);
         if (!v.message.empty() || v.busy) {
             plaque(190, 265, 580, 42);
             title(v.message.empty() ? "正在连接…" : v.message, 480, 286, 18, amber, 552);
@@ -96,7 +96,7 @@ private:
     void button(const std::string& caption, float x, float top, float width, char key,
                 const LobbyClick& click, bool enabled) {
         auto* b = railui::GameButton::create({width, 44}, caption, [key, click, input=address_] {
-            click(key, input ? input->getText() : "");
+            click(key, key == 'j' && input ? input->getText() : "");
         }, skin_);
         b->setEnabled(enabled);
         b->setPosition(x, 540-top);

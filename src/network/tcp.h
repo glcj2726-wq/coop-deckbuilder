@@ -1,6 +1,7 @@
 //2551687 ¼ÆËã»ú Àî¿¡³½
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -20,7 +21,8 @@ namespace net
         void listenOn(unsigned short port);
         unsigned short port() const;
         bool acceptNext();
-        void connectTo(const std::string &ipv4, unsigned short port);
+        void connectTo(const std::string &ipv4, unsigned short port,
+                       const std::atomic_bool* cancelled = nullptr);
         bool connected() const;
         void disconnect();
 
