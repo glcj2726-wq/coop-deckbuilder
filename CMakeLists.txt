@@ -10,7 +10,8 @@ target_compile_features(battle_core PUBLIC cxx_std_17)
 
 add_subdirectory(src/content)
 
-add_library(game_adventure STATIC src/adventure/raider_behavior.cpp src/adventure/raider_behavior.h)
+add_library(game_adventure STATIC src/adventure/raider_behavior.cpp src/adventure/raider_behavior.h
+    src/adventure/enemy.cpp src/adventure/enemy.h)
 target_link_libraries(game_adventure PUBLIC battle_core)
 
 add_library(battle_session STATIC src/app/battle_session.cpp src/app/battle_session.h
@@ -20,7 +21,7 @@ if(MSVC)
 endif()
 target_link_libraries(battle_session PUBLIC game_adventure game_content)
 
-# The two-encounter run consumes the existing session contract, without Cocos.
+# Chapter progression uses the session contract without Cocos.
 add_library(adventure_flow STATIC src/adventure/run.cpp src/adventure/run.h)
 target_link_libraries(adventure_flow PUBLIC battle_session)
 
@@ -42,13 +43,14 @@ if(BUILD_TESTING)
 
     add_executable(adventure_tests tests/adventure_tests.cpp)
     target_link_libraries(adventure_tests PRIVATE game_adventure game_content)
-    foreach(case IN ITEMS threshold engineer researcher poison_cancel raider_setup coop_targets coop_repair)
+    foreach(case IN ITEMS threshold engineer researcher poison_cancel raider_setup coop_targets coop_repair
+                          track_breaker commander commander_crossing)
         add_test(NAME adventure.${case} COMMAND adventure_tests ${case})
     endforeach()
 
     add_executable(adventure_flow_tests tests/run_tests.cpp)
     target_link_libraries(adventure_flow_tests PRIVATE adventure_flow)
-    foreach(case IN ITEMS rewards repair restart real_battles)
+    foreach(case IN ITEMS rewards repair restart real_battles first_aid chapter fragile_train)
         add_test(NAME adventure.flow_${case} COMMAND adventure_flow_tests ${case})
     endforeach()
 

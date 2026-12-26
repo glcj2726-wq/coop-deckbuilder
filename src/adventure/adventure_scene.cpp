@@ -79,6 +79,21 @@ string stationName(Station station) {
     return "未进站";
 }
 
+string stageName(std::size_t index) {
+    return to_string(index+1)+" / "+to_string(Run::chapter.size())+"    "+
+           enemyArt(Run::chapter.at(index).enemy)->name;
+}
+
+string departureInfo(const Run& run) {
+    string info = "下战开局车盾 +"+to_string(Run::stationShield);
+    if (Run::chapter.at(run.battleIndex()+1).enemy == EnemyType::ArmoredCommander) {
+        const int aid = run.firstAidAmount();
+        info += "    ·    急救 +"+to_string(aid)+"    出发生命 "+
+                to_string(run.seat().progress->health+aid)+"/"+to_string(run.character().health);
+    }
+    return info;
+}
+
 string stats(const Run& run) {
     const auto& progress = *run.seat().progress;
     return run.character().name+"    生命 "+to_string(progress.health)+"/"+to_string(run.character().health)
@@ -116,14 +131,15 @@ private:
 
     void reward() {
         const bool supply = run_->step() == Step::Supply;
-        heading(supply ? "补给站  ·  加选一张牌" : "首战胜利  ·  选择战利品");
+        heading(supply ? "补给站  ·  加选一张牌" :
+                "击退"+enemyArt(run_->encounter().enemy)->name+"  ·  选择战利品");
         const auto& catalog = content::catalog();
         const auto& deck = run_->seat().progress->deck;
         panel(this,480,478,764,91);
-        tip_ = text(this,supply ? "补给站已排除刚拿到的「"+catalog.names.at(run_->rewards()[0])+"」"
+        tip_ = text(this,supply ? "补给站已排除刚拿到的「"+catalog.names.at(run_->rewards().back())+"」"
                                : "点击一张牌，确认后加入本局牌组",344,463,18);
-        text(this,supply ? "下一站迎战掠夺者，列车开局获得 10 点护盾" :
-                           "选牌后前往维修站或补给站",344,494,15,mint);
+        text(this,supply ? departureInfo(*run_) :
+                           "选牌后选择车站    ·    下一战  "+stageName(run_->battleIndex()+1),344,494,15,mint);
         confirm_ = button(this,supply ? "确认并出发" : "确认并选路线",718,478,217,[this] {
             if (run_->pick(revision_,selected_)) showStep(run_);
         });
@@ -150,7 +166,8 @@ private:
     }
 
     void route() {
-        heading("途中停靠  ·  选择一座车站");
+        const auto next = run_->battleIndex()+1;
+        heading("选择车站    ·    下一战  "+stageName(next));
         const auto& train = run_->train();
         const int repair = run_->repairAmount();
         const auto count = run_->seat().progress->deck.size();
@@ -170,28 +187,37 @@ private:
                 if (run_->visit(revision_,station)) showStep(run_);
             });
         }
-        panel(this,480,477,782,78);
-        art(this,"cockpit/armor",152,477,39,46);
-        text(this,"两条路线均为列车提供 "+to_string(Run::stationShield)+" 点临时护盾，仅第二战首回合有效",502,462,18);
-        text(this,"已获得「"+content::catalog().names.at(run_->rewards()[0])+"」   ·   下一战  2 / 2   掠夺者",502,492,16,amber);
+        panel(this,480,477,782,88);
+        art(this,"cockpit/armor",144,477,39,46);
+        text(this,"已获得「"+content::catalog().names.at(run_->rewards().back())+"」    ·    "+
+                  departureInfo(*run_),501,461,17,mint);
+        const bool boss = Run::chapter.at(next).enemy == EnemyType::ArmoredCommander;
+        text(this,boss ? "首轮炮击列车。随后攻击乘员，回合开始时生命 ≤ 25 则集中攻击列车" :
+                         "首轮冲撞列车。随后交替攻击乘员（4 点）和列车（8 点）",501,492,16,amber);
     }
 
     void summary() {
         const auto result = *run_->outcome();
         const bool won = result == battle::Outcome::Victory;
-        const bool first = run_->station() == Station::None;
         const string reason = won ? "列车安全抵达终点" : result == battle::Outcome::TrainLost ?
             "列车损毁" : run_->character().name+"倒下";
-        panel(this,480,270,750,436);
-        text(this,won ? "护送成功" : "护送失败",480,110,36,won ? mint : amber);
-        text(this,reason,480,161,20);
-        text(this,string("击退掠夺者   ")+(won ? "2" : first ? "0" : "1")+" / 2     ·     "
-                  +stationName(run_->station()),480,220,21,amber);
-        text(this,stats(*run_),480,267,19);
+        panel(this,480,270,794,464);
+        text(this,won ? "护送成功" : "护送失败",480,91,35,won ? mint : amber);
+        text(this,stageName(run_->battleIndex())+"    ·    "+reason,480,137,19);
+        for (std::size_t i=0; i<Run::chapter.size(); ++i) {
+            const bool cleared = i < run_->battleIndex() || won;
+            const float x = 480.f + (static_cast<float>(i)-1)*222.f;
+            const auto color = cleared ? mint : i == run_->battleIndex() ? amber : Color3B{155,160,154};
+            text(this,enemyArt(Run::chapter[i].enemy)->name,x,192,21,color);
+            const string status = cleared ? "已击退" : i == run_->battleIndex() ? "未击退" : "未到达";
+            text(this,i < run_->stations().size() ? status+"  ·  "+stationName(run_->stations()[i]) :
+                      status,x,222,16,color);
+        }
+        text(this,stats(*run_),480,277,19);
         string loot;
         for (auto id : run_->rewards()) loot += "「"+content::catalog().names.at(id)+"」";
-        text(this,loot.empty() ? "本局未获得卡牌" : "本局获得  "+loot,480,313,18);
-        text(this,"重新护送会重置本局车况、生命和牌组",480,367,15);
+        text(this,loot.empty() ? "本局未获得卡牌" : "本局获得  "+loot,480,321,18,amber);
+        text(this,"重新护送会保留角色，重置车况、生命和牌组",480,372,15);
         button(this,"返回主菜单",350,425,210,home,false);
         button(this,"重新护送",610,425,210,[this] {
             if (run_->restart(revision_)) showStep(run_);
@@ -201,20 +227,22 @@ private:
 
 void showStep(const Journey& run) {
     Scene* scene = nullptr;
-    const bool first = run->step() == Step::FirstBattle;
-    if (first || run->step() == Step::SecondBattle) {
+    if (run->step() == Step::Battle) {
         const auto ticket = run->revision();
+        const auto& encounter = run->encounter();
         // The callback owns the run, never the scene that launched this battle.
-        scene = createAdventureBattleScene(run->seat(),run->train(),first ? 2026u : 2027u,
+        scene = createAdventureBattleScene(run->seat(),run->train(),encounter.seed,
             [run,ticket](battle::Result result) {
                 if (run->finishBattle(ticket,result)) showStep(run);
-            });
+            },encounter.enemy);
         if (scene) {
             auto* progress = Node::create();
             scene->addChild(progress,10);
             panel(progress,130,30,232,42);
-            const auto count = first ? run->character().deck.size() : run->seat().progress->deck.size();
-            text(progress,string(first ? "护送  1 / 2" : "护送  2 / 2")+"    ·    牌组 "+to_string(count)+" 张",130,30,16);
+            const auto& player = run->seat().progress;
+            const auto count = player ? player->deck.size() : run->character().deck.size();
+            text(progress,"护送  "+to_string(run->battleIndex()+1)+" / "+to_string(Run::chapter.size())+
+                 "    ·    牌组 "+to_string(count)+" 张",130,30,16);
         } else {
             scene = Scene::create();
             text(scene,"无法开始战斗，请返回主菜单重新选择角色",480,226,21);
