@@ -69,6 +69,12 @@ SHA256 为 `08cb55b7f3f545c4515f608b4576e99e8457d27e6d0b5b50ccbc01acc6f61b37`。
 
 产物在 `build/win32/Release/CoopDeckbuilder.exe`，运行时保留同目录 DLL。官方桌面预编译库是 x86，不能用 x64 目标混链。切换 VS 实例时请用新的构建目录，避免复用旧 CMake 缓存。
 
+### 生成 Windows 试玩包
+
+在干净的 Git 工作区运行 `.\scripts\package.ps1`。脚本会新建 `build/pkg-*` 目录，构建 Win32 Release 并运行 CTest。成功后打印构建目录、ZIP 路径和 SHA-256。成品保存在 `build/package-review/`，已有同名文件时另存。解压后按 [PLAY.txt](docs/PLAY.txt) 启动或联机，保留 DLL、资源、署名和[第三方许可](docs/THIRD_PARTY_NOTICES.txt)。
+
+同一提交再次打包时，可用 `.\scripts\package.ps1 -FromBuild .\build\pkg-xxxxxxx-yyyyyyyy`，把示例路径换成上次输出的实际构建目录。复用时会核对 `package-tested.json` 中的完整提交号和 EXE 的 SHA-256。普通 `build/win32` 和旧版构建没有该记录，请重新运行默认打包命令。可在另一目录启动 PowerShell 后切到仓库验证相对路径。测试拒绝逻辑时只操作构建目录副本，分别移走记录、换成旧提交的记录或替换 EXE，均应在生成 ZIP 前报错。
+
 ### 已知事项
 
 - Cocos2d-x 4.0 的空场景只清屏时曾在关闭窗口时偶发崩溃。当前场景实际绘制多层背景，修改后需验证关闭。
