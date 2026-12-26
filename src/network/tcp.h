@@ -1,12 +1,25 @@
 //2551687 ¼ÆËã»ú Àî¿¡³½
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace net
 {
-    std::string localAddress(); // Call while a Peer owns Winsock.
+    enum class LinkType { Wifi, Ethernet, Other };
+    struct LanAddress
+    {
+        std::string ip;
+        LinkType link;
+        bool connected, hardware, preferred, gateway;
+        std::uint32_t metric;
+    };
+
+    // Display hints only. The listener still binds to all interfaces.
+    std::vector<LanAddress> selectLanAddresses(std::vector<LanAddress> candidates);
+    std::vector<LanAddress> localAddresses(); // Call while a Peer owns Winsock.
 
     // One host/guest connection. Drive pollLine regularly, even while waiting for input.
     class Peer
@@ -20,7 +33,8 @@ namespace net
         void listenOn(unsigned short port);
         unsigned short port() const;
         bool acceptNext();
-        void connectTo(const std::string &ipv4, unsigned short port);
+        void connectTo(const std::string &ipv4, unsigned short port,
+                       const std::atomic_bool* cancelled = nullptr);
         bool connected() const;
         void disconnect();
 

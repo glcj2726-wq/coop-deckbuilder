@@ -13,7 +13,11 @@ add_subdirectory(src/content)
 add_library(game_adventure STATIC src/adventure/raider_behavior.cpp src/adventure/raider_behavior.h)
 target_link_libraries(game_adventure PUBLIC battle_core)
 
-add_library(battle_session STATIC src/app/battle_session.cpp src/app/battle_session.h)
+add_library(battle_session STATIC src/app/battle_session.cpp src/app/battle_session.h
+    src/app/battle_inspection.cpp src/app/battle_inspection.h)
+if(MSVC)
+    target_compile_options(battle_session PRIVATE /utf-8)
+endif()
 target_link_libraries(battle_session PUBLIC game_adventure game_content)
 
 # The two-encounter run consumes the existing session contract, without Cocos.
@@ -29,7 +33,7 @@ if(BUILD_TESTING)
 
     add_executable(session_tests tests/session_tests.cpp)
     target_link_libraries(session_tests PRIVATE battle_session)
-    foreach(case IN ITEMS enemy_selection start order targeting repair delivery rematch finish_race loadouts carry retry adventure_entry)
+    foreach(case IN ITEMS personal_piles card_preview enemy_selection start order targeting repair delivery rematch finish_race loadouts carry retry adventure_entry)
         add_test(NAME session.${case} COMMAND session_tests ${case})
     endforeach()
 
@@ -82,7 +86,7 @@ if(BUILD_GAME)
 
     add_executable(CoopDeckbuilder WIN32
         src/app/main.cpp src/app/menu_scene.cpp src/app/battle_scene.cpp
-        src/app/battle_cockpit.cpp src/app/battle_effects.cpp
+        src/app/battle_cockpit.cpp src/app/battle_effects.cpp src/app/battle_book.cpp
         src/adventure/adventure_scene.cpp src/adventure/adventure_scene.h
         src/network/game_room.cpp src/network/lobby_scene.cpp)
     target_compile_features(CoopDeckbuilder PRIVATE cxx_std_17)
@@ -95,7 +99,7 @@ if(BUILD_GAME)
     target_link_libraries(shared_ui PUBLIC cocos2d)
     target_compile_options(shared_ui PRIVATE /utf-8)
     set_source_files_properties(src/app/main.cpp src/app/menu_scene.cpp src/app/battle_scene.cpp
-        src/app/battle_cockpit.cpp src/app/battle_effects.cpp
+        src/app/battle_cockpit.cpp src/app/battle_effects.cpp src/app/battle_book.cpp
         src/adventure/adventure_scene.cpp
         PROPERTIES COMPILE_OPTIONS "/utf-8")
     # Network UI sources follow the course CP936 format. Cocos labels consume UTF-8.

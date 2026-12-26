@@ -1,7 +1,9 @@
 #include "menu_scene.h"
 #include "battle_scene.h"
 #include "battle_cockpit.h"
+#include "battle_inspection.h"
 #include "adventure/adventure_scene.h"
+#include "network/game_room.h"
 #include "content/battle_adapter.h"
 
 #include <array>
@@ -141,8 +143,11 @@ private:
     void selectCrew() {
         page("depot",[this]{ home(); });
         art(this,"heading",at(480,46),500,74);
-        portrait(1,271,"engineer","护车  ·  维修");
-        portrait(2,687,"researcher","施毒  ·  持续伤害");
+        auto* relics = GameButton::create({165,43},"遗物体验",[this]{ trial(); });
+        relics->setPosition(at(838,46));
+        addChild(relics);
+        portrait(1,271,"engineer","车盾攒零件 · 满 3 修 4");
+        portrait(2,687,"researcher",app::researcherHasCatalyst() ? "专属牌 · 毒素催化" : "先施毒 · 敌动前毒伤");
         imageButton(this,"go",480,485,456,81,[this] { adventure::startEscort(chosen_); });
     }
 
@@ -198,19 +203,27 @@ private:
         imageButton(face,"book",x+106,389,154,42,[this,id]{ deck(id); });
     }
 
-    void deck(battle::Id role) {
+    void deck(battle::Id role, int pageIndex = 0) {
         page("depot",[this]{ selectCrew(); });
         const auto& catalog = content::catalog();
         const auto& member = catalog.characters.at(content::roleFromId(role));
         std::map<battle::Id,int> counts;
         for (auto id : member.deck) ++counts[id];
-        plaque(this,148,15,664,61);
-        caption(this,member.name+"    /    初始牌组   "+to_string(member.deck.size())+" 张",480,45,24);
-        int i = 0;
+        const bool showCatalyst = role == 2 && app::researcherHasCatalyst();
+        plaque(this,155,12,650,86);
+        caption(this,member.name+"    /    初始牌组   "+to_string(member.deck.size())+" 张",480,showCatalyst ? 30 : 37,23);
+        caption(this,app::skillText(role),480,showCatalyst ? 57 : 72,17,ivory);
+        if (showCatalyst)
+            caption(this,"敌人出手前，剩余毒层会造成等量毒伤，无视护盾，随后减 1 层。",480,81,15,brass);
+        constexpr int perPage = 6;
+        const int pages = (static_cast<int>(counts.size())+perPage-1)/perPage;
+        int index = 0;
         for (const auto& [id,count] : counts) {
+            const int i = index++ - pageIndex*perPage;
+            if (i<0 || i>=perPage) continue;
             const auto& card = catalog.definitions.at(id);
-            const float x = 52.f+438.f*(i%2), top = 94.f+135.f*(i/2);
-            plaque(this,x,top,418,121);
+            const float x = 52.f+438.f*(i%2), top = 106.f+128.f*(i/2);
+            plaque(this,x,top,418,116);
             const auto path = cockpit::cardArt(id);
             if (!path.empty()) {
                 auto* image = Sprite::create(path);
@@ -222,29 +235,68 @@ private:
             caption(this,catalog.names.at(id),x+133,top+31,21,parchment,true);
             caption(this,"× "+to_string(count),x+262,top+31,18,brass);
             caption(this,to_string(card.cost)+" 能量",x+350,top+31,16,ivory);
-            auto description = content::cardLabel(id,card.effects).description;
-            const auto split = description.find("，");
-            if (split != string::npos) description.replace(split,string("，").size(),"\n");
-            caption(this,description,x+133,top+76,16,ivory,true);
-            ++i;
+            caption(this,app::cardRules(id),x+133,top+74,15,ivory,true);
         }
-        caption(this,"同名牌合并显示，右侧标注每次出牌的能量消耗。",480,510,16);
+        if (pages==1) {
+            caption(this,role==1 ? "护车牌包括加固车厢、掩护射击。满耐久也会消耗零件。" :
+                    "毒伤无视护盾，敌人中毒身亡时取消本轮攻击。",480,509,16,ivory);
+        } else {
+            const auto turn = [this,role](float x,const string& title,int next) {
+                auto* b = GameButton::create({134,38},title,[this,role,next]{deck(role,next);});
+                b->setPosition(at(x,508));
+                addChild(b);
+            };
+            if (pageIndex) turn(251,"上一页",pageIndex-1);
+            caption(this,to_string(pageIndex+1)+" / "+to_string(pages),480,508,17);
+            if (pageIndex+1<pages) turn(709,"下一页",pageIndex+1);
+        }
+    }
+
+    void trial() {
+        page("depot",[this]{ selectCrew(); });
+        plaque(this,127,73,706,400);
+        caption(this,"遗物体验  /  单场",480,118,27);
+        caption(this,"可在战斗中点「状态」查看遗物触发条件。体验装备仅此一场。",480,163,17,ivory);
+        for (int id : {1,2}) {
+            const float x = id==1 ? 313.f : 647.f;
+            const auto role = content::roleLabel(content::roleFromId(id));
+            caption(this,role.name,x,222,23,parchment);
+            const auto relic = content::relicLabel(id==1 ? content::Relic::Armor : content::Relic::Amplifier);
+            caption(this,relic.name+"   +   "+content::relicLabel(content::Relic::Battery).name,x,264,18,ivory);
+            caption(this,id==1 ? "开局为列车加 6 盾" : "施毒牌多加 1 层毒",x,301,16,brass);
+            auto* play = GameButton::create({198,50},"以"+role.name+"出发",[id] {
+                LocalBattleOptions options;
+                options.roleId = id;
+                options.demoRelics = true;
+                launch(options);
+            });
+            play->setPosition(at(x,370));
+            addChild(play);
+        }
+        const auto battery = content::relicLabel(content::Relic::Battery);
+        caption(this,battery.name+"  ·  "+battery.description,480,434,16);
     }
 
     void cooperation() {
         page("depot",[this]{ home(); });
-        plaque(this,169,111,622,318);
-        caption(this,"双人合作",480,165,30);
-        caption(this,"局域网房间请用 CoopDeckbuilder.exe --lan 打开。",480,225,18,ivory);
-        caption(this,"点击「换视角」，轮流操作工程师和研究员。",480,264,18,ivory);
-        caption(this,"两人都结束回合后，掠夺者才会行动。",480,297,17,ivory);
-        auto* demo = GameButton::create({246,52},"开始同机双人演示",[] {
+        plaque(this,118,86,724,368);
+        caption(this,"双人合作",480,139,29);
+        const auto mode = [this](float x, const string& name, const string& detail, Click start) {
+            caption(this,name,x,213,23,parchment);
+            caption(this,detail,x,260,16,ivory);
+            auto* button = GameButton::create({232,52},"开始"+name,std::move(start));
+            button->setPosition(at(x,330));
+            addChild(button);
+        };
+        mode(310,"局域网联机","创建房间，或输入房主 IPv4 地址",[]{
+            Director::getInstance()->replaceScene(net::openRoom());
+        });
+        mode(650,"同机双人","在一台电脑上点击「换视角」轮流操作",[]{
             LocalBattleOptions options;
             options.coopDemo = true;
             launch(options);
         });
-        demo->setPosition(at(480,366));
-        addChild(demo);
+        caption(this,"工程师和研究员各自出牌，双方都结束回合后敌人才会行动。",480,410,17);
     }
 
     void rules() {

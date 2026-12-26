@@ -1,6 +1,7 @@
 #include "battle_scene.h"
 #include "menu_scene.h"
 #include "app/battle_cockpit.h"
+#include "app/battle_book.h"
 #include "app/battle_effects.h"
 
 #include <algorithm>
@@ -22,23 +23,16 @@ using cockpit::actorName;
 using cockpit::relicName;
 
 string cardName(Id id) {
+    if (id == content::catalystId) return content::catalystLabel().name;
     const auto& names = content::catalog().names;
     const auto found = names.find(id);
     return found == names.end() ? "卡牌 "+to_string(id) : found->second;
 }
 
-CardData describe(const CardView& item) {
-    const auto id = item.card.definition;
-    CardData data{cardName(id),to_string(item.cost),"",""};
-    data.image = cockpit::cardArt(id);
-    for (const auto& effect : item.effects) {
-        if (!data.effect.empty()) data.effect += "\n";
-        data.effect += effect.recipient == Recipient::Train ? "列车" :
-                       effect.recipient == Recipient::Self ? "自己" : "敌人";
-        data.effect += " · " + to_string(effect.amount);
-        data.effect += effect.type == EffectType::Shield ? " 盾" :
-                       effect.type == EffectType::Damage ? " 伤害" : " 层毒";
-    }
+CardData describe(const CardView& item, const View& v) {
+    const auto info = app::inspect(item,v);
+    CardData data{info.name,to_string(item.cost),"",info.compact};
+    data.image = cockpit::cardArt(item.card.definition);
     return data;
 }
 
@@ -48,6 +42,7 @@ string explain(const battle::Event& e, const View& view, const string& enemyName
     const auto source = actorName(view,e.source,enemyName), target = actorName(view,e.target,enemyName);
     const auto delta = to_string(e.before)+" → "+to_string(e.after);
     const auto origin = e.relicId ? source+"的"+relicName(*e.relicId) : source;
+    const bool catalyst = e.card && e.card->definition == content::catalystId;
     switch (e.type) {
     case T::Started: return "战斗开始";
     case T::Shuffled: return target+"洗牌";
@@ -59,12 +54,14 @@ string explain(const battle::Event& e, const View& view, const string& enemyName
     case T::Energy: return target+"能量   "+delta;
     case T::Shield:
         return (e.source.kind == Kind::System ? "回合清盾" :
-                e.after > e.before ? origin+"加盾" : source+"攻击被抵挡")+"   "+target+"护盾 "+delta;
+                e.after > e.before ? origin+"加盾" : catalyst ? "催化被抵挡" : source+"攻击被抵挡")+"   "+target+"护盾 "+delta;
     case T::Health:
         return (e.after > e.before ? origin+"维修" :
-                e.target.kind == Kind::Enemy && !e.card ? "毒伤" : source+"攻击")+
+                e.target.kind == Kind::Enemy && !e.card ? "毒伤" : catalyst ? "催化伤害" : source+"攻击")+
                "   "+target+(e.target.kind == Kind::Train ? "耐久 " : "生命 ")+delta;
     case T::Poison:
+        if (e.card && e.before>0 && e.after==0)
+            return source+"催化清毒   "+target+"毒层 "+delta;
         return (e.after > e.before ? origin+"施毒" : "毒层衰减")+"   "+target+"中毒 "+delta;
     case T::Parts: return source+"零件   "+delta;
     case T::PendingTrainShield: return origin+"待发车盾   "+delta;
@@ -84,6 +81,7 @@ class BattleScene final : public SessionBattleScene {
         string feedback;
         int enemyMax = 0;
         std::optional<View> presented;
+        app::PersonalPiles piles;
     };
 
     const EnemyArt& opponent_;
@@ -97,6 +95,10 @@ class BattleScene final : public SessionBattleScene {
     std::function<void(Result)> onFinished_;
     std::optional<Id> selected_;
     bool reading_ = false;
+    Node* overlay_ = nullptr;
+    cockpit::Page tab_ = cockpit::Page::Hand;
+    int sheet_ = 0;
+    bool paused_ = false;
     bool failed_ = false;
     BattleEffects fx_;
     std::optional<Vec2> aimFrom_;
@@ -118,6 +120,7 @@ class BattleScene final : public SessionBattleScene {
             endpoint.result.reset();
             endpoint.feedback.clear();
             endpoint.presented.reset();
+            endpoint.piles = {};
         }
         selected_.reset();
         reading_ = false;
@@ -155,6 +158,7 @@ class BattleScene final : public SessionBattleScene {
     }
 
     void update(float dt) override {
+        if (paused_) return;
         fx_.update(dt);
         const bool running=active().session && active().session->view() && !active().result;
         advanceBattle(dt,running,fx_.chase(),fx_.shake());
@@ -174,7 +178,8 @@ class BattleScene final : public SessionBattleScene {
         const auto& reply = update.reply;
         endpoint.feedback.clear();
         if (update.reselect) endpoint.feedback = "战况更新，请重选";
-        if (reply.error == battle::Error::InsufficientEnergy) endpoint.feedback = "能量不足";
+        if (reply.error == battle::Error::ConditionNotMet) endpoint.feedback = "催化条件未满足";
+        else if (reply.error == battle::Error::InsufficientEnergy) endpoint.feedback = "能量不足";
         else if (reply.error == battle::Error::InvalidTarget) endpoint.feedback = "目标无效，请重选";
         else if (reply.error == battle::Error::WrongPhase) endpoint.feedback = "本回合已结束";
         else if (reply.error == battle::Error::NotInHand) endpoint.feedback = "手牌已变化，请重选";
@@ -184,7 +189,14 @@ class BattleScene final : public SessionBattleScene {
         if (reply.result) endpoint.result = reply.result;
         const auto& state = endpoint.session->view();
         if (state) {
-            if (state->version == 1) endpoint.enemyMax = state->enemy.health;
+            if (state->version == 1) {
+                endpoint.enemyMax = state->enemy.health;
+                if ((state->roleId==1 || state->roleId==2) && !endpoint.piles.initialized()) {
+                    const auto role=content::roleFromId(*state->roleId);
+                    endpoint.piles.open(content::catalog().characters.at(role).deck);
+                }
+            }
+            if (update.reply.state) endpoint.piles.observe(*state,reply.events);
             for (const auto& event : reply.events) {
                 const auto line = explain(event, *state, opponent_.name);
                 if (!line.empty()) endpoint.history.push_back(to_string(event.sequence)+"    "+line);
@@ -192,6 +204,10 @@ class BattleScene final : public SessionBattleScene {
         }
         if (i == active_) {
             selected_.reset();
+            if (reading_ && endpoint.result) {
+                dismiss();
+                reading_ = false;
+            } else if (overlay_ && reply.state) open(tab_,sheet_);
             if (!update.reselect && state)
                 fx_.accept(reply,endpoint.presented ? &*endpoint.presented : nullptr);
             if (!reading_) render(state && endpoint.presented ? &*endpoint.presented : nullptr);
@@ -200,7 +216,7 @@ class BattleScene final : public SessionBattleScene {
     }
 
     bool canAct() {
-        return active().session->view() && view().phase == Phase::Player &&
+        return !reading_ && active().session->view() && view().phase == Phase::Player &&
                !view().ended && !active().session->waiting();
     }
 
@@ -223,7 +239,12 @@ class BattleScene final : public SessionBattleScene {
         const auto item = std::find_if(hand.begin(), hand.end(),
             [instance](const CardView& card) { return card.card.instance == instance; });
         if (item == hand.end()) return;
-        if (item->choices.empty() || item->cost > view().energy) {
+        const auto blocked = app::inspect(*item,view()).unavailable;
+        if (!blocked.empty()) {
+            selected_.reset();
+            active().feedback = blocked;
+            render();
+        } else if (item->choices.empty()) {
             play(instance);
         } else {
             selected_ = instance;
@@ -233,7 +254,7 @@ class BattleScene final : public SessionBattleScene {
     }
 
     void target(Vec2 point) {
-        if (!selected_ || reading_ || !canAct()) return;
+        if (!selected_ || !canAct()) return;
         if (!Rect(0,0,960,540).containsPoint(point)) return;
         const auto& hand = view().hand;
         const auto item = std::find_if(hand.begin(), hand.end(),
@@ -246,6 +267,53 @@ class BattleScene final : public SessionBattleScene {
             active().feedback = "请点击"+opponent_.name;
             render();
         }
+    }
+
+    // Pause this scene's actors and actions, never the Director or the TCP scheduler.
+    static void freeze(Node* node,bool stop) {
+        if (stop) node->pause();
+        else node->resume();
+        for (auto* child : node->getChildren()) freeze(child,stop);
+    }
+
+    void dismiss() {
+        if (!overlay_) return;
+        overlay_->removeFromParent();
+        overlay_ = nullptr;
+        if (paused_) {
+            paused_ = false;
+            for (auto* child : getChildren()) freeze(child,false);
+        }
+        reading_ = false;
+    }
+
+    void open(cockpit::Page tab, int sheet=0) {
+        if (!active().session->view() || active().result) return;
+        const bool stop = tab==cockpit::Page::Pause || tab==cockpit::Page::Quit;
+        if (stop && !host_) return;
+        if (overlay_) overlay_->removeFromParent();
+        if (stop && !paused_) {
+            paused_ = true;
+            for (auto* child : getChildren()) freeze(child,true);
+        }
+        tab_=tab;
+        sheet_=sheet;
+        reading_=true;
+        fx_.aim({},false);
+        overlay_=LayerColor::create({7,13,17,193},960,540);
+        addChild(overlay_,24);
+        auto* block=EventListenerTouchOneByOne::create();
+        block->setSwallowTouches(true);
+        block->onTouchBegan=[](Touch*,cocos2d::Event*) { return true; };
+        _eventDispatcher->addEventListenerWithSceneGraphPriority(block,overlay_);
+        cockpit::book(overlay_,skin_,view(),active().piles,tab,sheet,!!returnToRoom_,
+            [this](cockpit::Page p,int i){ open(p,i); },
+            [this]{ dismiss(); render(); },
+            [this]{
+                if (!paused_ || tab_!=cockpit::Page::Quit) return;
+                onFinished_ = {};
+                Director::getInstance()->replaceScene(createMenuScene());
+            });
     }
 
     void button(float x, float top, float width, const string& label, Click click,
@@ -291,6 +359,16 @@ class BattleScene final : public SessionBattleScene {
             showResult();
             return;
         }
+        using cockpit::Page;
+        const auto tab = [this](float x,float y,float w,const string& label,Page target) {
+            button(x,y,w,label,[this,target]{ open(target); });
+        };
+        tab(193,416,86,"抽牌 "+to_string(v.drawCount),Page::Draw);
+        tab(193,468,86,"弃牌 "+to_string(v.discardCount),Page::Discard);
+        tab(315,30,110,"手牌详情",Page::Hand);
+        tab(626,30,92,"状态",Page::Status);
+        if (host_) tab(70,88,95,"暂停",Page::Pause);
+        else text("联机中",65,85,15);
         const bool enabled = canAct();
         for (std::size_t i=0;i<v.hand.size();++i) {
             const auto& item = v.hand[i];
@@ -299,7 +377,7 @@ class BattleScene final : public SessionBattleScene {
             const bool selected = selected_ == id;
             const float top = 444.f + std::abs(slot)*4.f - (selected ? 9.f : 0.f);
             const Vec2 position(485.f+slot*113.f,540.f-top);
-            auto* card=cockpit::handCard(hud_,skin_,describe(item),position,
+            auto* card=cockpit::handCard(hud_,skin_,describe(item,v),position,
                                         slot*6.2f,enabled,selected,[this,id]{ choose(id); });
             if (selected) aimFrom_=position+Vec2(0,52);
             const bool fresh=before && std::none_of(before->hand.begin(),before->hand.end(),
@@ -396,6 +474,16 @@ public:
     bool init() override {
         if (!TrainStage::initMovingBattle(opponent_)) return false;
         fx_.attach(this,skin_,opponent_,enemySprite_);
+        auto* keys=EventListenerKeyboard::create();
+        keys->onKeyReleased=[this](EventKeyboard::KeyCode key,cocos2d::Event*) {
+            if (key!=EventKeyboard::KeyCode::KEY_ESCAPE) return;
+            if (overlay_) {
+                if (tab_==cockpit::Page::Quit) open(cockpit::Page::Pause);
+                else { dismiss(); render(); }
+            } else if (reading_) render();
+            else if (host_ && !active().result) open(cockpit::Page::Pause);
+        };
+        _eventDispatcher->addEventListenerWithSceneGraphPriority(keys,this);
         auto* world = EventListenerTouchOneByOne::create();
         world->onTouchBegan = [this](Touch*,cocos2d::Event*) { return selected_ && !reading_; };
         world->onTouchEnded = [this](Touch* t,cocos2d::Event*) { target(t->getLocation()); };
@@ -418,6 +506,7 @@ public:
         createHost(seat.playerId, false);
         onFinished_ = std::move(onFinished);
         const auto playerId = seat.playerId;
+        if (seat.progress) active().piles.open(seat.progress->deck);
         if (host_->start(playerId, {std::move(seat)}, seed, train, opponent_.type) != battle::Error::None)
             return false;
         drainDeliveries(host_->battleId());

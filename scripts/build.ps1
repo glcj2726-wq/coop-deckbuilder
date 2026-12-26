@@ -1,10 +1,12 @@
 [CmdletBinding()]
 param(
     [switch]$TestsOnly,
-    [switch]$Run
+    [switch]$Run,
+    [string]$PackageOutput
 )
 $ErrorActionPreference = 'Stop'
 if ($TestsOnly -and $Run) { throw 'Use -TestsOnly or -Run, not both.' }
+if ($PackageOutput -and ($TestsOnly -or $Run)) { throw 'Packaging requires a full build without -Run.' }
 $root = Split-Path -Parent $PSScriptRoot
 
 # Resolve tools without changing PATH. Prefer the CMake shipped with the selected VS.
@@ -32,14 +34,26 @@ if ($TestsOnly) {
     $game = 'OFF'
 } else {
     & "$PSScriptRoot\prepare.ps1"
-    $out = Join-Path $root 'build\win32'
+    if ($PackageOutput) {
+        # Never certify an incremental build or overwrite an earlier package build.
+        $out = (New-Item -ItemType Directory -Path $PackageOutput).FullName
+    } else {
+        $out = Join-Path $root 'build\win32'
+    }
     $game = 'ON'
 }
 
 & $cmake -S $root -B $out -G $generator -A Win32 "-DCMAKE_GENERATOR_INSTANCE=$($vs.installationPath)" "-DBUILD_GAME=$game" -DBUILD_TESTING=ON
 if ($LASTEXITCODE) { throw 'CMake configuration failed.' }
-& $cmake --build $out --config Release --parallel 4
+if ($PackageOutput) {
+    & $cmake --build $out --config Release --parallel 2 -- /p:CL_MPCount=3
+} else {
+    & $cmake --build $out --config Release --parallel 4
+}
 if ($LASTEXITCODE) { throw 'Build failed.' }
+if ($PackageOutput) {
+    $beforeTests = (Get-FileHash -LiteralPath "$out\Release\CoopDeckbuilder.exe").Hash
+}
 & $ctest --test-dir $out -C Release --output-on-failure --no-tests=error
 if ($LASTEXITCODE) { throw 'CTest failed.' }
 
@@ -50,6 +64,9 @@ if (-not $TestsOnly) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing build output: $file" }
     }
     Write-Host "Application: $exe"
+    if ($PackageOutput -and $beforeTests -ne (Get-FileHash -LiteralPath $exe).Hash) {
+        throw 'Game executable changed during CTest.'
+    }
     if ($Run) {
         $process = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru -Wait
         if ($process.ExitCode -ne 0) { throw "Window exited with code $($process.ExitCode)." }
