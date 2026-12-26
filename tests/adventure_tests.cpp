@@ -1,3 +1,4 @@
+#include "adventure/enemy.h"
 #include "adventure/raider_behavior.h"
 #include "content/catalog.h"
 
@@ -139,6 +140,96 @@ void raiderSetup() {
     CHECK(Battle{}.start(setup).error == Error::InvalidSetup);
 }
 
+// No shields on the two defenders in these fixtures, so check the emitted hit too.
+void checkHit(const Reply& reply, Actor target, int amount) {
+    CHECK(reply.error == Error::None && reply.state);
+    int hits = 0;
+    for (const auto& e : reply.events) {
+        if (e.source == enemy && e.type == EventType::Health) {
+            CHECK(e.target == target && e.before - e.after == amount);
+            ++hits;
+        }
+    }
+    CHECK(hits == 1);
+}
+
+void trackBreaker() {
+    auto setup = encounter(Role::Engineer, coveringShot);
+    setup.intents = {{player, 1}};
+    setup.train.health = 30; // Survive all five unguarded hits.
+    adventure::configureEnemy(setup, adventure::EnemyType::TrackBreaker, enemy.id);
+    CHECK(setup.enemy.actor == enemy && setup.enemy.health == 36 && !setup.enemy.shield);
+    CHECK(setup.intents.empty() && setup.makeEnemyBehavior);
+    Battle fight;
+    auto reply = fight.start(setup);
+    for (const auto& attack : std::vector<Intent>{{train,10},{player,4},{train,8},{player,4},{train,8}}) {
+        checkAnnouncement(reply, attack.target, attack.damage);
+        reply = fight.endTurn(me);
+        checkHit(reply, attack.target, attack.damage);
+    }
+    CHECK(reply.state->train.health == 4 && reply.state->player.health == 6);
+}
+
+Setup commanderSetup() {
+    auto setup = encounter(Role::Engineer, coveringShot);
+    setup.train.health = 24;
+    adventure::configureEnemy(setup, adventure::EnemyType::ArmoredCommander, enemy.id);
+    CHECK(setup.enemy.actor == enemy && setup.enemy.health == 50 && setup.enemy.shield == 6);
+    return setup;
+}
+
+void commander() {
+    for (int hp : {26, 25, 24}) {
+        auto setup = commanderSetup();
+        setup.enemy.health = hp;
+        const Actor target = hp > 25 ? player : train;
+        const int damage = hp > 25 ? 5 : 8;
+        // The opening shield must never count toward the phase threshold.
+        const auto intent = setup.makeEnemyBehavior()->chooseIntent(
+            {2, setup.players.front().unit, setup.train, setup.enemy});
+        CHECK(intent.target == target && intent.damage == damage);
+        Battle fight;
+        checkAnnouncement(fight.start(setup), train, 10);
+        const auto second = fight.endTurn(me);
+        checkHit(second, train, 10);
+        CHECK(second.state->enemy.shield == 0 && second.state->enemy.health == hp);
+        checkAnnouncement(second, target, damage);
+        checkHit(fight.endTurn(me), target, damage);
+    }
+}
+
+void commanderCrossing() {
+    auto setup = commanderSetup();
+    setup.enemy.health = 26;
+    auto& pilot = setup.players.front();
+    pilot.deck.assign(8, 1); // Shooting for 5 damage, including a hit on the opening shield.
+    pilot.preset = pilot.deck;
+    Battle fight;
+    const auto first = fight.start(setup);
+    checkAnnouncement(first, train, 10);
+    const auto blocked = fight.play(me, first.state->hand.front().card.instance, enemy);
+    CHECK(blocked.state && blocked.state->enemy.health == 26 && blocked.state->enemy.shield == 1);
+    const auto second = fight.endTurn(me);
+    checkAnnouncement(second, player, 5);
+    const auto crossed = fight.play(me, second.state->hand.front().card.instance, enemy);
+    CHECK(crossed.state && crossed.state->enemy.health == 21);
+    CHECK(count(crossed, EventType::Announced) == 0);
+    checkPreview(*crossed.state, player, 5);
+    const auto third = fight.endTurn(me);
+    checkHit(third, player, 5);
+    checkAnnouncement(third, train, 8);
+    checkHit(fight.endTurn(me), train, 8);
+
+    auto poisoned = encounter(Role::Researcher, gas);
+    adventure::configureEnemy(poisoned, adventure::EnemyType::ArmoredCommander, enemy.id);
+    poisoned.enemy.health = 4;
+    Battle cancel;
+    playOpening(cancel, poisoned);
+    const auto end = cancel.endTurn(me);
+    CHECK(end.result && end.result->outcome == Outcome::Victory);
+    CHECK(count(end, EventType::AttackCancelled) == 1 && end.state->train.health == 12);
+}
+
 // Researcher has the smaller player ID. Ties must still favor the engineer.
 constexpr Actor researcher{Kind::Player, 11};
 constexpr Action partner{me.battleId, researcher.id};
@@ -222,6 +313,9 @@ int main(int argc, char** argv) {
         else if (test == "researcher") roleScenario(Role::Researcher);
         else if (test == "poison_cancel") poisonCancel();
         else if (test == "raider_setup") raiderSetup();
+        else if (test == "track_breaker") trackBreaker();
+        else if (test == "commander") commander();
+        else if (test == "commander_crossing") commanderCrossing();
         else if (test == "coop_targets") coopTargets();
         else if (test == "coop_repair") coopRepair();
         else throw std::runtime_error("Unknown adventure test: " + test);

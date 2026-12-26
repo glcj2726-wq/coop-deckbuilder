@@ -25,11 +25,18 @@ int Run::repairAmount() const {
     return (std::min)(repairLimit, train_.maximum - train_.current);
 }
 
+int Run::firstAidAmount() const {
+    if ((step_ != Step::Route && step_ != Step::Supply) ||
+        chapter.at(battleIndex() + 1).enemy != EnemyType::ArmoredCommander)
+        return 0;
+    return (std::min)(firstAidLimit, character().health - seat_.progress->health);
+}
+
 void Run::offerCards(bool supply) {
     choices_ = content::rewardPool(content::roleFromId(seat_.roleId));
     if (supply) {
         // Exclude the previous pick only. Other copies in the deck are legal.
-        choices_.erase(std::remove(choices_.begin(), choices_.end(), rewards_.front()), choices_.end());
+        choices_.erase(std::remove(choices_.begin(), choices_.end(), rewards_.back()), choices_.end());
     }
     std::shuffle(choices_.begin(), choices_.end(), random_);
     choices_.resize(3);
@@ -37,8 +44,7 @@ void Run::offerCards(bool supply) {
 }
 
 bool Run::finishBattle(Revision expected, const battle::Result& result) {
-    if (expected != revision_ || (step_ != Step::FirstBattle && step_ != Step::SecondBattle))
-        return false;
+    if (expected != revision_ || step_ != Step::Battle) return false;
     const auto found = result.healthByPlayer.find(seat_.playerId);
     if (found == result.healthByPlayer.end() || found->second < 0 || found->second > character().health ||
         result.durability < 0 || result.durability > train_.maximum)
@@ -51,7 +57,7 @@ bool Run::finishBattle(Revision expected, const battle::Result& result) {
     else seat_.progress->health = found->second;
     train_.current = result.durability;
     train_.openingShield = 0;
-    if (step_ == Step::FirstBattle && victory) {
+    if (victory && battleIndex() + 1 < chapter.size()) {
         offerCards(false);
     } else {
         outcome_ = result.outcome;
@@ -68,7 +74,7 @@ bool Run::pick(Revision expected, battle::Id card) {
     rewards_.push_back(card);
     choices_.clear();
     if (step_ == Step::Reward) advance(Step::Route);
-    else depart();
+    else depart(Station::Supply);
     return true;
 }
 
@@ -76,30 +82,32 @@ bool Run::visit(Revision expected, Station station) {
     if (expected != revision_ || step_ != Step::Route ||
         (station != Station::Repair && station != Station::Supply))
         return false;
-    station_ = station;
     if (station == Station::Repair) {
         train_.current += repairAmount();
-        depart();
+        depart(station);
     } else {
         offerCards(true);
     }
     return true;
 }
 
-void Run::depart() {
+void Run::depart(Station station) {
+    // Both paths consume the same revision when the station is complete.
+    seat_.progress->health += firstAidAmount();
     train_.openingShield = stationShield;
-    advance(Step::SecondBattle);
+    stations_.push_back(station);
+    advance(Step::Battle);
 }
 
 bool Run::restart(Revision expected) {
     if (expected != revision_ || step_ != Step::Summary) return false;
     seat_.progress.reset();
     train_ = {};
-    station_ = Station::None;
+    stations_.clear();
     choices_.clear();
     rewards_.clear();
     outcome_.reset();
-    advance(Step::FirstBattle);
+    advance(Step::Battle);
     return true;
 }
 } // namespace adventure
