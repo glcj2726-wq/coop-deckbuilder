@@ -137,7 +137,61 @@ void personalPiles() {
     CHECK(!left.draw().count(7) && !right.draw().count(6));
 }
 
+void poisonPreview(bool amplified) {
+    using content::Relic;
+    Room room;
+    Seat owner{researcher, 2, {Relic::Battery}, PlayerProgress{14, {5, 7}}};
+    Seat peer{engineer, 1};
+    // Only the active player's equipment can affect the displayed card.
+    (amplified ? owner : peer).equipment.push_back(Relic::Amplifier);
+    CHECK(room.game.start(engineer, {owner, peer}, 2026) == Error::None);
+    room.flush(true);
+
+    const auto play = [&](Id id, int base, int damage) {
+        const auto& before = room.res.view();
+        const auto it = std::find_if(before.hand.begin(), before.hand.end(),
+            [id](const auto& item) { return item.card.definition == id; });
+        CHECK(it != before.hand.end());
+        const auto preview = app::inspect(*it, before);
+        const auto oldEnemy = before.enemy;
+        CHECK(it->effects.back().amount == base);
+        CHECK(app::cardRules(id).find(std::to_string(base)) != std::string::npos);
+        CHECK(room.res.session.play(it->card.instance, enemy));
+        room.apply(room.res);
+
+        const auto& after = room.res.view().enemy;
+        const int added = after.poison - oldEnemy.poison;
+        CHECK(added == base + (amplified ? 1 : 0));
+        CHECK(oldEnemy.health - after.health == damage);
+        CHECK(preview.compact.find(std::to_string(added)) != std::string::npos);
+        CHECK(preview.detail.find(std::to_string(added)) != std::string::npos);
+        CHECK((preview.detail.find(std::to_string(base) + "+1") != std::string::npos) == amplified);
+        if (damage) {
+            CHECK(preview.compact.find(std::to_string(damage)) != std::string::npos);
+            CHECK(preview.detail.find(std::to_string(damage)) != std::string::npos);
+        }
+    };
+    play(5, 4, 0);
+    play(7, 3, 6);
+
+    if (amplified) {
+        // One bonus per play, even for a custom card with two poison effects.
+        using namespace battle;
+        const Effect poison{EffectType::Poison, Recipient::SelectedEnemy, 2};
+        const auto& view = room.res.view();
+        const auto twice = app::inspect({{99,1},1,{enemy},{poison,poison}}, view);
+        CHECK(twice.compact.find('3') != std::string::npos && twice.compact.find('2') != std::string::npos);
+        CHECK(twice.detail.find("+1") == twice.detail.rfind("+1") && twice.detail.find("+1") != std::string::npos);
+        const auto detonate = app::inspect({{8,2},1,{enemy},
+            {{EffectType::Detonate, Recipient::SelectedEnemy, 18}}}, view);
+        CHECK(detonate.compact.find("18") != std::string::npos && detonate.detail.find("+1") == std::string::npos);
+    }
+}
+
 void cardPreview() {
+    poisonPreview(false);
+    poisonPreview(true);
+
     using namespace battle;
     View v{};
     v.energy=2;

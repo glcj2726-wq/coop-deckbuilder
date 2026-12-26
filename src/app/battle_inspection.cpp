@@ -1,6 +1,10 @@
 #include "app/battle_inspection.h"
 #include "content/battle_adapter.h"
 
+#include <algorithm>
+#include <stdexcept>
+#include <utility>
+
 namespace app {
 using namespace battle;
 using std::to_string;
@@ -54,6 +58,31 @@ std::string skillText(Id role) {
     return "此角色暂无能力说明。";
 }
 
+// Ask the same stateless rule as the battle for one Played event per card.
+// Only the holder's own equipment and the effects in this snapshot are relevant.
+static int poisonBonus(const CardView& card, const View& view) {
+    if (!view.roleId || view.relicIds.empty()) return 0;
+    std::vector<content::Relic> equipment;
+    for (Id id : view.relicIds) equipment.push_back(static_cast<content::Relic>(id));
+    const auto owner = view.player.actor;
+    const auto enemy = view.enemy.actor;
+    const Event played{0, EventType::Played, owner, enemy, 0, 0, card.card};
+    const content::Context context{owner, view.train.actor, enemy, view.parts, view.train.health,
+        view.maxTrainDurability, std::max(0, view.energy - card.cost), card.effects};
+    try {
+        const content::Loadout kit(content::roleFromId(*view.roleId), std::move(equipment));
+        const auto plan = kit.onEvent(context, played);
+        for (const auto& request : plan.requests) {
+            if (request.change == content::Change::Poison && request.target == enemy)
+                return request.amount;
+        }
+    } catch (const std::invalid_argument&) {
+        // An unfamiliar loadout should still show the card's base preview.
+        return 0;
+    }
+    return 0;
+}
+
 CardInfo inspect(const CardView& card, const View& view) {
     CardInfo info;
     const auto id = card.card.definition;
@@ -61,6 +90,7 @@ CardInfo inspect(const CardView& card, const View& view) {
     const auto name = names.find(id);
     info.name = id == content::catalystId ? content::catalystLabel().name :
                 name == names.end() ? "卡牌 "+to_string(id) : name->second;
+    int bonus = poisonBonus(card, view);
     for (const auto& e : card.effects) {
         const auto n = to_string(e.amount);
         if (!info.compact.empty()) info.compact += "\n";
@@ -70,6 +100,13 @@ CardInfo inspect(const CardView& card, const View& view) {
             if (!view.enemy.poison) info.unavailable = "无毒，无法催化";
             info.compact = view.enemy.poison ? "清毒 · "+n+" 伤害" : "无毒 · 不可用";
             info.detail = "消耗全部 "+to_string(view.enemy.poison)+" 层毒，抵盾前伤害 "+n;
+            continue;
+        }
+        if (bonus && e.type == EffectType::Poison && e.amount > 0) {
+            const auto total = to_string(static_cast<std::int64_t>(e.amount) + bonus);
+            info.compact += "敌人 · "+total+" 层毒";
+            info.detail += "施毒 "+total+" 层 ("+n+"+"+to_string(bonus)+")";
+            bonus = 0;
             continue;
         }
         const std::string who = e.recipient == Recipient::Train ? "列车" :
