@@ -2,6 +2,7 @@
 #include "content/battle_adapter.h"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -70,29 +71,81 @@ std::string skillText(Id role) {
     return "此角色暂无能力说明。";
 }
 
-// Ask the same stateless rule as the battle for one Played event per card.
-// Only the holder's own equipment and the effects in this snapshot are relevant.
-static int poisonBonus(const CardView& card, const View& view) {
-    if (!view.roleId || view.relicIds.empty()) return 0;
+// Share the real loadout rules with card labels and the damage forecast.
+static content::Plan playedPlan(const CardView& card, const View& view, const Unit& enemy) {
+    const content::Plan none{view.parts,{}};
+    if (!view.roleId) return none;
     std::vector<content::Relic> equipment;
     for (Id id : view.relicIds) equipment.push_back(static_cast<content::Relic>(id));
     const auto owner = view.player.actor;
-    const auto enemy = view.enemy.actor;
-    const Event played{0, EventType::Played, owner, enemy, 0, 0, card.card};
-    const content::Context context{owner, view.train.actor, enemy, view.parts, view.train.health,
+    const Event played{0, EventType::Played, owner, enemy.actor, 0, 0, card.card};
+    const content::Context context{owner, view.train.actor, enemy.actor, view.parts, view.train.health,
         view.maxTrainDurability, std::max(0, view.energy - card.cost), card.effects};
     try {
         const content::Loadout kit(content::roleFromId(*view.roleId), std::move(equipment));
-        const auto plan = kit.onEvent(context, played);
-        for (const auto& request : plan.requests) {
-            if (request.change == content::Change::Poison && request.target == enemy)
-                return request.amount;
+        return kit.onEvent(context, played);
+    } catch (const std::invalid_argument&) { return none; }
+}
+
+bool acceptsTarget(const CardView& card, Actor actor) {
+    return actor.kind == Kind::Enemy &&
+           std::find(card.choices.begin(),card.choices.end(),actor) != card.choices.end();
+}
+
+Forecast forecast(const View& v, const CardView* card, const Unit* target) {
+    Forecast f{v.player,v.train,target ? *target : v.enemy,{},v.parts};
+    const auto add=[](int n,int by) { return n + std::min(by,(std::numeric_limits<int>::max)()-n); };
+    if (card) {
+        if (card->cost > v.energy || v.ended || v.phase != Phase::Player ||
+            (!card->choices.empty() && !acceptsTarget(*card,f.enemy.actor)) || f.enemy.health<=0)
+            return f;
+        for (const auto& e : card->effects) {
+            if (e.type==EffectType::Shield) {
+                auto& unit=e.recipient==Recipient::Self ? f.self : f.train;
+                unit.shield=add(unit.shield,e.amount);
+            } else if (e.type==EffectType::Poison) {
+                f.enemy.poison=add(f.enemy.poison,e.amount);
+            } else {
+                if (e.type==EffectType::Detonate) {
+                    if (!f.enemy.poison) return f;
+                    f.enemy.poison=0;
+                }
+                // CardView contains the total for this target, including detonation.
+                const int blocked=std::min(f.enemy.shield,e.amount);
+                const int loss=std::min(f.enemy.health,e.amount-blocked);
+                f.enemy.shield-=blocked;
+                f.shieldHit+=blocked;
+                f.enemy.health-=loss;
+                f.dealt+=loss;
+                if (!f.enemy.health) break;
+            }
         }
-    } catch (const std::invalid_argument&) {
-        // An unfamiliar loadout should still show the card's base preview.
-        return 0;
+        // A lethal play has no Played trigger, even on a compound card.
+        if (f.enemy.health) {
+            const auto plan=playedPlan(*card,v,f.enemy);
+            f.parts=plan.nextParts;
+            for (const auto& req : plan.requests) {
+                if (req.change==content::Change::Poison)
+                    f.enemy.poison=add(f.enemy.poison,req.amount);
+                if (req.change==content::Change::Repair) {
+                    f.repair=req.amount;
+                    f.train.health+=f.repair;
+                }
+            }
+        }
     }
-    return 0;
+    f.valid=true;
+    if (!v.intent) return f;
+    if (v.intent->target==f.train.actor) f.threatened=f.train;
+    else if (v.intent->target==f.self.actor) f.threatened=f.self;
+    else for (const auto& peer:v.players)
+        if (v.intent->target==peer.unit.actor) f.threatened=peer.unit;
+    f.cancelled=f.enemy.poison>=f.enemy.health;
+    if (!f.cancelled) {
+        f.absorbed=std::min(v.intent->damage,f.threatened.shield);
+        f.loss=std::min(f.threatened.health,v.intent->damage-f.absorbed);
+    }
+    return f;
 }
 
 CardInfo inspect(const CardView& card, const View& view) {
@@ -102,7 +155,9 @@ CardInfo inspect(const CardView& card, const View& view) {
     const auto name = names.find(id);
     info.name = id == content::catalystId ? content::catalystLabel().name :
                 name == names.end() ? "卡牌 "+to_string(id) : name->second;
-    int bonus = poisonBonus(card, view);
+    int bonus = 0;
+    for (const auto& req : playedPlan(card,view,view.enemy).requests)
+        if (req.change==content::Change::Poison) bonus=req.amount;
     for (const auto& e : card.effects) {
         const auto n = to_string(e.amount);
         if (!info.compact.empty()) info.compact += "\n";
@@ -117,7 +172,7 @@ CardInfo inspect(const CardView& card, const View& view) {
         }
         if (bonus && e.type == EffectType::Poison && e.amount > 0) {
             const auto total = to_string(static_cast<std::int64_t>(e.amount) + bonus);
-            info.compact += "敌人 · "+total+" 层毒";
+            info.compact += "中毒 "+total;
             info.detail += "施毒 "+total+" 层 ("+n+"+"+to_string(bonus)+")";
             bonus = 0;
             continue;
@@ -126,8 +181,9 @@ CardInfo inspect(const CardView& card, const View& view) {
                                 e.recipient == Recipient::Self ? "自己" : "敌人";
         const auto unit = e.type == EffectType::Shield ? " 盾" :
                           e.type == EffectType::Damage ? " 伤害" : " 层毒";
-        info.compact += who+" · "+n+unit;
-        info.detail += who+(e.type == EffectType::Damage ? "受到 " : "获得 ")+n+unit;
+        info.compact += e.type==EffectType::Shield ? (e.recipient==Recipient::Train ? "车盾 +" : "自身盾 +")+n :
+                        (e.type==EffectType::Damage ? "伤害 " : "中毒 ")+n;
+        info.detail += who+(e.type == EffectType::Damage ? "抵盾前 " : "获得 ")+n+unit;
     }
     if (info.unavailable.empty() && card.cost>view.energy) info.unavailable = "能量不足";
     return info;

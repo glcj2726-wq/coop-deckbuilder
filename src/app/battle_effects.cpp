@@ -1,4 +1,5 @@
 #include "app/battle_effects.h"
+#include "app/battle_cockpit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,9 +29,9 @@ Vec2 BattleEffects::enemyPoint(Vec2 fraction) const {
 
 Vec2 BattleEffects::body(Actor actor) const {
     switch (actor.kind) {
-    case Kind::Train: return {477,329};
+    case Kind::Train: return {475,367};
     case Kind::Enemy: return enemyPoint({0.5f,0.5f});
-    case Kind::Player: return {actor.id == 2 ? 348.f : 319.f,411};
+    case Kind::Player: return {paired_ && engineer_==actor.id ? 165.f : 300.f,464};
     default: return {480,355};
     }
 }
@@ -48,7 +49,17 @@ void BattleEffects::attach(Node* parent,const railui::Skin& skin,
     aimLayer_->addChild(guide_);
 }
 
+void BattleEffects::cover(bool hidden) {
+    effects_->setVisible(!hidden);
+    aimLayer_->setVisible(!hidden);
+}
+
 void BattleEffects::reset() {
+    pending_.clear();
+    launch_.reset();
+    enemySprite_->stopAllActions();
+    enemySprite_->setColor(Color3B::WHITE);
+    cover(false);
     effects_->stopAllActions();
     effects_->removeAllChildren();
     guide_->clear();
@@ -58,6 +69,11 @@ void BattleEffects::reset() {
 void BattleEffects::update(float dt) {
     dt=std::clamp(dt,0.f,0.05f);
     time_+=dt;
+    while (!pending_.empty() && pending_.front().due<=time_) {
+        auto run=std::move(pending_.front().run);
+        pending_.pop_front();
+        run();
+    }
     shake_=(std::max)(0.f,shake_-dt*30.f);
     chase_=(std::max)(0.f,chase_-dt*2.3f);
 }
@@ -67,8 +83,12 @@ Vec2 BattleEffects::shake() const {
 }
 
 void BattleEffects::later(float delay,std::function<void()> finish) {
-    effects_->runAction(Sequence::create(DelayTime::create(delay),
-        CallFunc::create(std::move(finish)),nullptr));
+    // Keep callbacks in reply and event order. Burst traffic shares the last
+    // frame at the cap instead of delaying input or creating an unbounded backlog.
+    constexpr float horizon=.90f;
+    const float tail=pending_.empty()?time_:pending_.back().due;
+    const float due=std::clamp(time_+delay,tail,time_+horizon);
+    pending_.push_back({due,std::move(finish)});
 }
 
 void BattleEffects::sheet(int row,int col,int frames,Vec2 at,float width,float seconds,bool flip) {
@@ -110,8 +130,24 @@ void BattleEffects::sparks(Vec2 at,bool big) {
     }
 }
 
+void BattleEffects::pulse(Vec2 center,Color4F color,float radius) {
+    auto* ring=DrawNode::create();
+    ring->setPosition(center);
+    for (int i=0;i<24;++i) {
+        const auto a=i*pi/12.f;
+        const auto b=a+.24f;
+        ring->drawSegment(Vec2(std::cos(a),std::sin(a))*radius,
+                          Vec2(std::cos(b),std::sin(b))*radius,2.3f,color);
+    }
+    ring->setScale(.32f);
+    effects_->addChild(ring);
+    ring->runAction(Sequence::create(Spawn::create(
+        EaseOut::create(ScaleTo::create(.47f,1.12f),2.f),FadeOut::create(.47f),nullptr),
+        RemoveSelf::create(),nullptr));
+}
+
 void BattleEffects::fire(Actor attacker,Actor target,bool big) {
-    const auto from = attacker.kind == Kind::Enemy ? enemyPoint(enemy_->muzzle) : Vec2(600,359);
+    const auto from = attacker.kind == Kind::Enemy ? enemyPoint(enemy_->muzzle) : Vec2(539,383);
     const auto to = body(target);
     if (attacker.kind==Kind::Enemy) chase_=1;
     sheet(1,0,4,from+(to-from).getNormalized()*28.f,big ? 132.f : 103.f,0.26f,attacker.kind==Kind::Enemy);
@@ -127,6 +163,7 @@ void BattleEffects::fire(Actor attacker,Actor target,bool big) {
 
 void BattleEffects::impact(Actor target,int amount,bool poison,bool blocked,bool heavy) {
     const auto p=body(target);
+    if (blocked) pulse(p,{.32f,.88f,1,1},62);
     if (poison) sheet(2,0,4,p,127,0.64f);
     else if (blocked) sheet(3,0,1,p,104,0.38f);
     else sheet(0,0,4,p,heavy ? 151.f : 105.f,0.43f);
@@ -140,19 +177,26 @@ void BattleEffects::impact(Actor target,int amount,bool poison,bool blocked,bool
         sparks(p,heavy);
         shake_=(std::max)(shake_,heavy ? 5.4f : 2.7f);
     }
-    text(blocked ? "盾 -"+std::to_string(amount) : (poison ? "毒伤 -" : "-")+std::to_string(amount),
-         p+Vec2(blocked ? -23.f : 22.f,48.f),poison ? Color3B(209,246,102) :
-         blocked ? Color3B(129,227,255) : Color3B(255,161,86),23);
+    const auto offset=target.kind==Kind::Enemy ? Vec2(blocked?-165.f:-86.f,blocked?22.f:-12.f)
+                      : target.kind==Kind::Player ? (blocked?Vec2(-62,-47):Vec2(88,-28)) : Vec2(blocked?-82.f:45.f,39);
+    text(blocked ? "抵挡 "+std::to_string(amount) : (poison ? "毒伤 -" : "-")+std::to_string(amount),
+         p+offset,poison ? Color3B(209,246,102) :
+         blocked ? Color3B(129,227,255) : Color3B(255,161,86),24);
 }
 
 void BattleEffects::effect(Actor target,int delta,int column) {
     const auto p=body(target);
-    if (column==2) sheet(2,0,4,p,134,0.62f);
-    else sheet(3,column,1,p,column==0 ? 115.f : 100.f,0.56f);
-    const char* labels[]={"护盾 +","维修 +","中毒 +"};
+    if (column==2) {
+        sheet(2,0,4,p,144,.62f);
+        pulse(p,{.64f,.93f,.21f,1},51);
+    } else {
+        sheet(3,column,1,p,column==0 ? 127.f : 113.f,.56f);
+        pulse(p,column ? Color4F(.21f,1,.47f,1) : Color4F(.22f,.83f,1,1),78);
+    }
+    const char* labels[]={target.kind==Kind::Train?"车盾 +":"自身盾 +","维修 +","中毒 +"};
     const Color3B colors[]={{119,226,252},{144,249,161},{196,247,80}};
-    const Vec2 offsets[]={{-62,48},{54,57},{-20,56}};
-    text(labels[column]+std::to_string(delta),p+offsets[column],colors[column],21);
+    const Vec2 offsets[]={target.kind==Kind::Player?Vec2(100,-37):Vec2(-77,36),{48,39},{-153,12}};
+    text(labels[column]+std::to_string(delta),p+offsets[column],colors[column],22);
 }
 
 void BattleEffects::text(std::string value,Vec2 at,Color3B tone,float size) {
@@ -164,7 +208,7 @@ void BattleEffects::text(std::string value,Vec2 at,Color3B tone,float size) {
     label->setPosition(at);
     effects_->addChild(label,2);
     label->runAction(Sequence::create(Spawn::create(
-        EaseOut::create(MoveBy::create(0.71f,{5,41}),2),
+        EaseOut::create(MoveBy::create(0.71f,{5,27}),2),
         Sequence::create(DelayTime::create(0.38f),FadeOut::create(0.33f),nullptr),nullptr),
         RemoveSelf::create(),nullptr));
 }
@@ -185,11 +229,18 @@ void BattleEffects::banner(const std::string& value,bool terminal,bool victory) 
     }
 }
 
-void BattleEffects::cardTrail(bool intoHand,std::size_t i,bool played) {
-    const float slot=static_cast<float>(i%4);
-    const Vec2 hand(316.f+slot*113.f,81.f);
-    const Vec2 deck(193,intoHand ? 124.f : 73.f);
+void BattleEffects::cardTrail(bool intoHand,Vec2 hand,Id definition,bool played) {
+    const Vec2 deck(192,intoHand ? 146.f : 87.f);
     auto* card=DrawNode::create();
+    card->setCascadeOpacityEnabled(true);
+    const auto path=cockpit::cardArt(definition);
+    if (!path.empty()) {
+        auto* icon=Sprite::create(path);
+        if (icon) {
+            icon->setScale(23/icon->getContentSize().width);
+            card->addChild(icon);
+        }
+    }
     card->drawSolidRect({-13,-19},{13,19},Color4F(0.81f,0.61f,0.36f,0.78f));
     card->drawRect({-12,-18},{12,18},Color4F(1,0.84f,0.54f,0.97f));
     card->drawSegment({-8,-12},{8,12},1.2f,Color4F(0.38f,0.21f,0.1f,0.86f));
@@ -200,7 +251,7 @@ void BattleEffects::cardTrail(bool intoHand,std::size_t i,bool played) {
     if (played) {
         card->runAction(Sequence::create(
             Spawn::create(EaseOut::create(MoveTo::create(0.16f,{498,217}),2.4f),
-                          ScaleTo::create(0.16f,1.45f),nullptr),
+                          ScaleTo::create(0.16f,2.f),nullptr),
             Spawn::create(travel,spin,FadeOut::create(0.28f),nullptr),RemoveSelf::create(),nullptr));
     } else {
         card->runAction(Sequence::create(Spawn::create(travel,spin,FadeOut::create(0.28f),nullptr),
@@ -233,29 +284,39 @@ void BattleEffects::accept(const Reply& reply,const View* previous) {
     if (!reply.state || reply.error!=Error::None || reply.events.empty()) return;
     const auto& view=*reply.state;
     using Type=EventType;
-    float delay=0.018f;
+    float delay=pending_.empty()?.018f:pending_.back().due-time_+.075f;
+    engineer_.reset();
+    paired_=view.players.size()>1;
+    for (const auto& player:view.players)
+        if (player.roleId==1) engineer_=player.unit.actor.id;
+    const auto origin=std::exchange(launch_,{});
     std::size_t drawn=0,discarded=0;
     std::optional<Id> playedInstance;
-    std::optional<Actor> lastAttack;
+    std::optional<Actor> lastAttack,lastTarget;
+    bool lastBlocked=false,detonated=false;
     std::optional<Id> lastCard;
     float lastImpact=0;
-    for (const auto& e:reply.events) {
+    for (auto it=reply.events.begin();it!=reply.events.end();++it) {
+        const auto& e=*it;
         const auto own=e.target==view.player.actor;
         const auto card=e.card ? std::optional<Id>(e.card->definition) : std::nullopt;
-        if (e.type==Type::PlayAccepted && e.source==view.player.actor && e.card) {
-            playedInstance=e.card->instance;
-            std::size_t slot=0;
-            if (previous) {
-                const auto it=std::find_if(previous->hand.begin(),previous->hand.end(),
-                    [&](const CardView& item){return item.card.instance==*playedInstance;});
-                if (it!=previous->hand.end()) slot=static_cast<std::size_t>(it-previous->hand.begin());
-            }
-            later(delay,[this,slot]{cardTrail(false,slot,true);});
-        } else if (own && (e.type==Type::Drew || e.type==Type::Discarded)) {
-            if (e.type==Type::Discarded && e.card && playedInstance==e.card->instance) continue;
+        const bool play=e.type==Type::PlayAccepted && e.source==view.player.actor;
+        if (e.card && (play || (own && (e.type==Type::Drew || e.type==Type::Discarded)))) {
             const bool draw=e.type==Type::Drew;
-            const auto index=draw ? drawn++ : discarded++;
-            later(delay+0.045f*static_cast<float>(index),[this,draw,index]{cardTrail(draw,index);});
+            if (play) playedInstance=e.card->instance;
+            else if (!draw && playedInstance==e.card->instance) continue;
+            const auto* snapshot=draw?&view:previous;
+            if (!snapshot) continue;
+            const auto& hand=snapshot->hand;
+            const auto found=std::find_if(hand.begin(),hand.end(),[&](const CardView& c){
+                return c.card.instance==e.card->instance;
+            });
+            if (found==hand.end()) continue;
+            const auto index=static_cast<std::size_t>(found-hand.begin());
+            const auto point=play && origin && origin->first==e.card->instance ? origin->second
+                                : cockpit::slotPoint(index,hand.size());
+            const float stagger=play ? 0 : .045f*static_cast<float>(draw?drawn++:discarded++);
+            later(delay+stagger,[this,draw,point,card,play]{cardTrail(draw,point,*card,play);});
         } else if (e.type==Type::Shield && e.after>e.before) {
             later(delay,[this,e]{effect(e.target,e.after-e.before,0);});
             delay+=0.11f;
@@ -263,34 +324,56 @@ void BattleEffects::accept(const Reply& reply,const View* previous) {
             later(delay,[this,e]{effect(e.target,e.after-e.before,1);});
             delay+=0.13f;
         } else if (e.type==Type::Poison && e.card && e.before>0 && e.after==0) {
+            detonated=true;
             later(delay,[this,e] {
                 const auto at=body(e.target);
+                sheet(2,0,4,at,185,.74f);
+                pulse(at,{.7f,1,.14f,1},107);
                 sparks(at,true);
-                text("催化 · 清毒 "+std::to_string(e.before),at+Vec2(-83,38),{182,247,101},20);
+                text("催化 · 清毒 "+std::to_string(e.before),at+Vec2(-196,-28),{182,247,101},20);
             });
             delay+=0.18f;
         } else if (e.type==Type::Poison && e.after>e.before) {
-            later(delay,[this,e]{effect(e.target,e.after-e.before,2);});
+            // Base poison and a relic bonus belong to the same play. Keep both log entries.
+            int total=e.after-e.before;
+            for (auto next=it+1;next!=reply.events.end();++next) {
+                if (next->type==Type::Poison && next->target==e.target && next->after>next->before)
+                    total+=next->after-next->before;
+            }
+            const bool shown=std::any_of(reply.events.begin(),it,[&](const battle::Event& prior){
+                return prior.type==Type::Poison && prior.target==e.target && prior.after>prior.before;
+            });
+            if (!shown) later(delay,[this,e,total]{effect(e.target,total,2);});
             delay+=0.12f;
         } else if ((e.type==Type::Health || e.type==Type::Shield) && e.after<e.before &&
                    (e.type!=Type::Shield || e.source.kind!=Kind::System)) {
             const bool poison=e.type==Type::Health && e.target.kind==Kind::Enemy && !e.card;
             const bool heavy=card==2 || e.source.kind==Kind::Enemy;
             const bool blocked=e.type==Type::Shield;
-            const bool continued=lastAttack==e.source && lastCard==card && !poison;
+            const bool continued=lastBlocked && !blocked && lastTarget==e.target &&
+                                 lastAttack==e.source && lastCard==card && !poison;
+            lastBlocked=blocked;
+            lastTarget=e.target;
             if (!poison && !continued) {
-                later(delay,[this,e,heavy]{fire(e.source,e.target,heavy);});
+                if (!detonated) later(delay,[this,e,heavy]{fire(e.source,e.target,heavy);});
                 lastAttack=e.source;
                 lastCard=card;
                 lastImpact=delay+0.13f;
             }
-            const float at=poison ? delay : lastImpact + (continued ? 0.055f : 0.f);
+            const float at=poison ? delay : lastImpact + (continued ? 0.13f : 0.f);
             later(at,[this,e,poison,blocked,heavy]{impact(e.target,e.before-e.after,poison,blocked,heavy);});
             delay=(std::max)(delay,at+0.11f);
         }
     }
     if (reply.result) {
         const bool victory=reply.result->outcome==Outcome::Victory;
+        if (victory) later(delay,[this] {
+            const auto p=enemyPoint({.5f,.4f});
+            sheet(0,0,4,p,211,.66f);
+            sparks(p,true);
+            pulse(p,{1,.55f,.18f,1},111);
+            enemySprite_->runAction(TintTo::create(.32f,117,89,80));
+        });
         later(delay+0.20f,[this,victory]{banner(victory ? "击退"+enemy_->name : "护送中止",true,victory);});
     } else if (!previous || previous->round!=view.round) {
         const auto round=view.round;

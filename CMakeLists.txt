@@ -50,7 +50,7 @@ if(BUILD_TESTING)
 
     add_executable(adventure_flow_tests tests/run_tests.cpp)
     target_link_libraries(adventure_flow_tests PRIVATE adventure_flow)
-    foreach(case IN ITEMS rewards repair restart real_battles first_aid chapter shuffled_chapter fragile_train)
+    foreach(case IN ITEMS rewards repair restart real_battles first_aid chapter shuffled_chapter fragile_train escort preview)
         add_test(NAME adventure.flow_${case} COMMAND adventure_flow_tests ${case})
     endforeach()
 

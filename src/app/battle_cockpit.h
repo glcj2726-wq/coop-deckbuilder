@@ -12,11 +12,13 @@ std::string relicName(battle::Id id);
 
 void status(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view,
             const railui::EnemyArt& enemy, int enemyMax, const battle::View* previous = nullptr);
-void turn(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view,
-          const railui::EnemyArt& enemy);
+void preview(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view,
+             const railui::EnemyArt& enemy, const cocos2d::Rect& bounds,
+             const battle::CardView* card, bool selected);
+cocos2d::Vec2 slotPoint(std::size_t index, std::size_t count, bool selected=false);
 void instruments(cocos2d::Node* hud, const railui::Skin& skin, const battle::View& view,
                  const battle::View* previous = nullptr);
-cocos2d::Node* handCard(cocos2d::Node* hud, const railui::Skin& skin, const railui::CardData& card,
+railui::Control* handCard(cocos2d::Node* hud, const railui::Skin& skin, const railui::CardData& card,
               cocos2d::Vec2 center, float angle, bool enabled, bool selected, railui::Click click);
 void lever(cocos2d::Node* hud, const railui::Skin& skin, const std::string& caption,
            bool enabled, railui::Click click);

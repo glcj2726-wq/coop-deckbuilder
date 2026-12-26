@@ -21,6 +21,16 @@ private:
     bool complete_ = false;
 };
 
+// A projection of one legal card followed by the announced attack. Never sent to the host.
+struct Forecast {
+    battle::Unit self, train, enemy, threatened;
+    int parts = 0, repair = 0, absorbed = 0, loss = 0, dealt = 0, shieldHit = 0;
+    bool cancelled = false, valid = false;
+};
+Forecast forecast(const battle::View& view, const battle::CardView* card = nullptr,
+                  const battle::Unit* target = nullptr);
+bool acceptsTarget(const battle::CardView& card, battle::Actor actor);
+
 struct CardInfo {
     std::string name, compact, detail, unavailable;
 };

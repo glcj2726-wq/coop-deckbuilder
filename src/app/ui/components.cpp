@@ -210,9 +210,9 @@ CardWidget* CardWidget::create(const CardData& data, Click action, const Skin& s
     stamp->drawDot({29,284},19,tint(0x9f4728));
     stamp->drawCircle({29,284},16,0,40,false,tint(s.paper));
     label(face,s,data.cost,23,s.text,{29,285},{27,27},true);
-    label(face,s,data.target,15,0x853e25,{105,112},{178,22},true);
+    label(face,s,data.target,s.rewardCard?18.f:15.f,0x853e25,{105,112},{178,22},true);
     paper->drawSegment({24,96},{186,96},0.65f,tint(s.ink,0.5f));
-    label(face,s,data.effect,17,s.ink,{105,61},{181,60},false,true);
+    label(face,s,data.effect,s.rewardCard?19.f:17.f,s.ink,{105,61},{181,65},s.rewardCard,true);
     for (float x : {86.f,105.f,124.f})
         paper->drawDot({x,20},x==105 ? 3.f : 1.4f,tint(0x95603c));
     auto* mark = canvas(face);

@@ -69,9 +69,10 @@ bool TrainStage::buildStage(bool cockpit, const EnemyArt* opponent) {
         };
         tiles(skyline_,"world/dusk.png",-52);
         tiles(ruins_,"world/ruins.png",-19);
-        tiles(track_,"world/track.png",89);
+        tiles(track_,"world/track.png",59);
         train_ = Node::create();
         world_->addChild(train_);
+        train_->setScale(.89f);
         for (auto& puff : puffs_) {
             puff = layer("fx/smoke.png",410,15,110,train_);
             if (puff) puff->setAnchorPoint({0.5f,0.5f});
@@ -82,7 +83,9 @@ bool TrainStage::buildStage(bool cockpit, const EnemyArt* opponent) {
         layer("world/engine.png",13,81,607,train_);
         enemy_ = Node::create();
         world_->addChild(enemy_);
-        enemySprite_ = layer(opponent->image,0,0,opponent->width,enemy_);
+        const float width=opponent->type==adventure::EnemyType::ArmoredCommander ? 188.f :
+                          opponent->type==adventure::EnemyType::TrackBreaker ? 195.f : opponent->width;
+        enemySprite_ = layer(opponent->image,0,0,width,enemy_);
         if (!enemySprite_) return false;
         enemySprite_->setAnchorPoint({0.5f,0});
         enemySprite_->setPosition(opponent->centerX,540-285);
@@ -122,9 +125,9 @@ bool TrainStage::buildStage(bool cockpit, const EnemyArt* opponent) {
     }
 
     if (cockpit) {
-        auto* console = layer("cockpit/console.png",0,318,960);
+        auto* console = layer("cockpit/console.png",0,opponent ? 297 : 318,960);
         if (!console) return false;
-        console->setScaleY(222.f / console->getContentSize().height);
+        console->setScaleY((opponent ? 243.f : 222.f) / console->getContentSize().height);
     } else {
         auto* base = LayerGradient::create({38,43,46,255},{20,23,25,255});
         base->setContentSize({960,145});
@@ -172,9 +175,9 @@ void TrainStage::advanceBattle(float dt, bool running, float chase, Vec2 shake) 
     scroll(skyline_,15);
     scroll(ruins_,42);
     scroll(track_,240);
-    train_->setPosition({0,1.45f*std::sin(distance_*13.f)*speed_});
+    train_->setPosition({19,59.5f+1.45f*std::sin(distance_*13.f)*speed_});
     enemy_->setPosition({std::sin(distance_*2.f)*12.f*speed_-39.f*chase,
-                         std::sin(distance_*16.f)*speed_});
+                         30.f+std::sin(distance_*16.f)*speed_});
     const float theta = distance_*920.f;
     for (auto* wheel : wheels_) wheel->setRotation(theta);
     const auto rad = theta*0.017453293f;
