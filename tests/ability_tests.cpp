@@ -64,7 +64,12 @@ void detonation() {
     CHECK(!Loadout(Role::Engineer, {}).catalyst(target));
     target.health = 0;
     CHECK(!kit.catalyst(target));
-    CHECK(catalystCost == 1 && !catalog().definitions.count(catalystId));
+    const auto& def = catalog().definitions.at(catalystId);
+    CHECK(def.cost == catalystCost && catalystCost == 1 && def.effects.size() == 1);
+    const auto& effect = def.effects.front();
+    CHECK(effect.type == EffectType::Detonate && effect.amount == r->amount);
+    CHECK(effect.recipient == Recipient::SelectedEnemy);
+    CHECK(catalog().names.at(catalystId) == catalystLabel().name);
 }
 
 void battleEvents(int hp) {
@@ -162,7 +167,7 @@ void boundaries() {
 
 void labels() {
     CHECK(rewardPool(Role::Engineer) == std::vector<Id>({1,2,3,4,5,6}));
-    CHECK(rewardPool(Role::Researcher) == std::vector<Id>({1,2,3,4,5,7}));
+    CHECK(rewardPool(Role::Researcher) == std::vector<Id>({1,2,3,4,5,7,8}));
     for (auto& entry : catalog().definitions) {
         auto ui = cardLabel(entry.first, entry.second.effects);
         CHECK(!ui.name.empty() && !ui.description.empty() && !ui.artId.empty());

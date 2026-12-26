@@ -11,7 +11,7 @@ Label relicLabel(Relic relic);
 Label cardLabel(battle::Id definition, const std::vector<battle::Effect>& preview);
 std::vector<battle::Id> rewardPool(Role role);
 
-constexpr battle::Id catalystId = 8; // Reserved until core supports a conditional play.
+constexpr battle::Id catalystId = 8;
 constexpr int catalystCost = 1;
 Label catalystLabel();
 // UI preview only: raw damage before shield, clamped to the core's int range.

@@ -8,7 +8,7 @@ Catalog buildCatalog() {
     // IDs 1..5 match the original battle fixture. Order is not a preset.
     data.characters = {
         {Role::Engineer, {"工程师", 14, {6, 1, 1, 2, 3, 3, 4, 4, 4, 5}}},
-        {Role::Researcher, {"研究员", 14, {7, 1, 1, 2, 3, 3, 4, 5, 5, 5}}}
+        {Role::Researcher, {"研究员", 14, {7, 1, 8, 2, 3, 3, 4, 5, 5, 5}}}
     };
     auto add = [&](battle::Id id, const char* name, battle::Definition def) {
         if (!data.names.emplace(id, name).second)

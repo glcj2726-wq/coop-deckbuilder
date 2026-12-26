@@ -18,8 +18,9 @@ void exercise(Role role, Id special, int hp = 28) {
     std::map<Id, int> counts;
     for (auto id : pilot.deck) ++counts[id];
     const bool engineer = role == Role::Engineer;
-    const std::map<Id, int> expected{
-        {1, 2}, {2, 1}, {3, 2}, {4, engineer ? 3 : 1}, {5, engineer ? 1 : 3}, {special, 1}};
+    std::map<Id, int> expected{
+        {1, engineer ? 2 : 1}, {2, 1}, {3, 2}, {4, engineer ? 3 : 1}, {5, engineer ? 1 : 3}, {special, 1}};
+    if (!engineer) expected[8] = 1;
     CHECK(counts == expected);
     pilot.preset = pilot.deck;
     auto& order = *pilot.preset;

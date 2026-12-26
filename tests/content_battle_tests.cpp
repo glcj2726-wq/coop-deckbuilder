@@ -44,6 +44,56 @@ Reply play(Battle& battle, Action player, Id id) {
     throw std::runtime_error("Card missing");
 }
 
+void denyCatalyst(Battle& battle, Action player) {
+    const auto before = battle.view(player).value();
+    const auto denied = play(battle, player, content::catalystId);
+    CHECK(denied.error == Error::ConditionNotMet && denied.events.empty() && !denied.state);
+    const auto after = battle.view(player).value();
+    CHECK(after.version == before.version && after.energy == before.energy);
+    CHECK(after.discardCount == before.discardCount && after.hand.size() == before.hand.size());
+    CHECK(after.enemy.poison == before.enemy.poison && after.enemy.health == before.enemy.health);
+    for (std::size_t i = 0; i < after.hand.size(); ++i)
+        CHECK(before.hand[i].card.instance == after.hand[i].card.instance);
+}
+
+void catalyst() {
+    auto p = makeStarter(a.playerId, 2);
+    p.preset = p.deck;
+    auto& order = *p.preset;
+    std::iter_swap(order.begin(), std::find(order.begin(), order.end(), content::catalystId));
+    std::iter_swap(order.begin() + 1, std::find(order.begin(), order.end(), 5));
+    std::iter_swap(order.begin() + 2, std::find(order.begin() + 2, order.end(), 5));
+    Battle battle;
+    auto v = ok(battle.start(setup({p})));
+    CHECK(v.hand.front().effects.front().amount == 0);
+    denyCatalyst(battle, a);
+    v = ok(play(battle, a, 5));
+    CHECK(v.enemy.poison == 4 && v.hand.front().effects.front().amount == 8);
+    v = ok(play(battle, a, content::catalystId));
+    CHECK(v.energy == 1 && v.enemy.poison == 0 && v.enemy.health == 20);
+    ok(play(battle, a, 5));
+    v = ok(battle.endTurn(a));
+    CHECK(v.enemy.health == 16 && v.enemy.poison == 3);
+}
+
+void catalystCoop() {
+    auto s = setup({makeStarter(a.playerId, 1), makeStarter(b.playerId, 2)});
+    // Give the engineer both special cards to test ownership beyond pool filtering.
+    for (auto& p : s.players) hand(p, {8, 7, 3, 4});
+    s.enemy.shield = 16; // Two corrosive shots take 12 shield and apply six stacks.
+    Battle battle;
+    ok(battle.start(s));
+    ok(play(battle, a, 7));
+    ok(play(battle, b, 7));
+    denyCatalyst(battle, a);
+    const auto v = battle.view(b).value();
+    CHECK(v.enemy.shield == 4 && v.enemy.poison == 6 && v.enemy.health == 28);
+    CHECK(v.hand.front().effects.front().amount == 12);
+    const auto hit = ok(play(battle, b, 8));
+    CHECK(hit.enemy.poison == 0 && hit.enemy.shield == 0 && hit.enemy.health == 20);
+    CHECK(hit.energy == 0 && battle.view(a)->enemy.health == 20);
+}
+
 void binding() {
     std::vector<Relic> equipment{Relic::Battery, Relic::Armor};
     auto p = makeStarter(a.playerId, 1, equipment);
@@ -188,6 +238,8 @@ int main(int argc, char** argv) {
         CHECK(argc == 2);
         const std::string name = argv[1];
         if (name == "binding") binding();
+        else if (name == "catalyst") catalyst();
+        else if (name == "catalyst_coop") catalystCoop();
         else if (name == "carry") carryOver();
         else if (name == "cap_reset") repairCapAndReset();
         else if (name == "repair") repair();

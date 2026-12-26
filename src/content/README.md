@@ -1,6 +1,6 @@
 # 角色与初始牌组 · 苏健宇
 
-普通卡牌写在 [cards.json](cards.json) 中，每项效果按 `[效果类型, 目标, 数值]` 配置。CMake 配置时生成 `cards.inc`，改配置后重新构建。不要手改生成文件。编号 1 至 5 沿用战斗测试，6 和 7 暂用于两张特色牌。工程师和研究员的配置见 [catalog.cpp](catalog.cpp)，均为 14 生命、10 张牌。[能力与遗物规则](ABILITIES.md) 已可通过 [battle_adapter.h](battle_adapter.h) 的 makeStarter 或 bindAbilities 接入战斗。
+普通卡牌写在 [cards.json](cards.json) 中，每项效果按 `[效果类型, 目标, 数值]` 配置。CMake 配置时生成 `cards.inc`，改配置后重新构建。不要手改生成文件。编号 1 至 5 沿用战斗测试，6 和 7 对应掩护射击和腐蚀弹。8 为研究员专属的毒素催化，初始牌组含一张，也可在战后获得。工程师和研究员的配置见 [catalog.cpp](catalog.cpp)，均为 14 生命、10 张牌。[能力与遗物规则](ABILITIES.md) 已可通过 [battle_adapter.h](battle_adapter.h) 的 makeStarter 或 bindAbilities 接入战斗。
 
 ## 基础牌组示例（不启用能力）
 

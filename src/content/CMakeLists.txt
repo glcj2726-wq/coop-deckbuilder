@@ -26,6 +26,7 @@ foreach(i RANGE 0 ${last})
         string(JSON target GET "${effects}" ${j} 1)
         string(JSON amount GET "${effects}" ${j} 2)
         if(NOT ((kind MATCHES "^(Damage|Poison)$" AND target STREQUAL "SelectedEnemy") OR
+                (kind STREQUAL "Detonate" AND target STREQUAL "SelectedEnemy" AND n EQUAL 1) OR
                 (kind STREQUAL "Shield" AND target MATCHES "^(Self|Train)$")) OR
            NOT amount MATCHES "^[1-9][0-9]*$")
             math(EXPR position "${j} + 1")
@@ -59,7 +60,7 @@ target_sources(game_content PRIVATE battle_adapter.cpp battle_adapter.h)
 if(BUILD_TESTING)
     add_executable(content_battle_tests ../../tests/content_battle_tests.cpp)
     target_link_libraries(content_battle_tests PRIVATE game_content)
-    foreach(case IN ITEMS binding repair isolation batteries carry cap_reset)
+    foreach(case IN ITEMS binding repair isolation batteries carry cap_reset catalyst catalyst_coop)
         add_test(NAME content.integration.${case} COMMAND content_battle_tests ${case})
     endforeach()
 endif()
