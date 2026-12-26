@@ -99,7 +99,7 @@ void book(Node* root,const Skin& skin,const View& v,const app::PersonalPiles& pi
             label(root,skin,description,245,y,16,605,ivory,true);
         };
         row(179,role==1 ? "零件 "+to_string(v.parts)+"/3" : "研究员",app::skillText(role));
-        row(215,"敌人毒层 "+to_string(v.enemy.poison),"敌人出手前直接扣血，随后毒层减 1。毒伤致死会取消这次攻击。");
+        row(215,"敌人毒层 "+to_string(v.enemy.poison),"出手前按剩余毒层扣血，无视护盾，随后减 1 层。毒伤致死则取消攻击。");
         row(251,"护盾","受到普通伤害时先消耗护盾。列车和玩家在下回合开始时清盾。");
         row(287,"待发车盾 "+to_string(v.pendingTrainShield),"遗物为你存下的列车护盾，下回合清盾后生效。");
         if (v.relicIds.empty()) row(348,"随身遗物","尚未装备。单人选角页的「遗物体验」可以试玩。");

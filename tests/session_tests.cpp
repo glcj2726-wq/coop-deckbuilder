@@ -188,7 +188,56 @@ void poisonPreview(bool amplified) {
     }
 }
 
+void researcherPreview() {
+    const auto& catalog = content::catalog();
+    const auto& deck = catalog.characters.at(content::Role::Researcher).deck;
+    const auto id = content::catalystId;
+    const bool inDeck = std::find(deck.begin(), deck.end(), id) != deck.end();
+    CHECK(app::researcherHasCatalyst() == inDeck);
+    const auto skill = app::skillText(2);
+    const auto catalystName = content::catalystLabel().name;
+    CHECK((skill.find(catalystName) != std::string::npos) == inDeck);
+    CHECK(app::skillText(1).find(catalystName) == std::string::npos);
+    if (!inDeck) {
+        CHECK(skill.find(u8"\u65bd\u6bd2") != std::string::npos); // apply poison
+        return;
+    }
+
+    CHECK(skill.find('2') != std::string::npos);
+    CHECK(skill.find(u8"\u65e0\u6bd2") != std::string::npos); // requires poison
+    CHECK(app::cardRules(id).find('2') != std::string::npos);
+    const auto& effects = catalog.definitions.at(id).effects;
+    CHECK(effects.size() == 1 && effects.front().type == battle::EffectType::Detonate);
+    CHECK(effects.front().amount == 2);
+
+    Room room;
+    const Seat owner{researcher, 2, {}, PlayerProgress{14, {5, id}}};
+    CHECK(room.game.start(engineer, {owner, {engineer, 1}}, 2026) == Error::None);
+    room.flush(true);
+    auto& client = room.res;
+    const auto card = [&](Id definition) {
+        const auto& hand = client.view().hand;
+        const auto it = std::find_if(hand.begin(), hand.end(),
+            [&](const auto& c) { return c.card.definition == definition; });
+        CHECK(it != hand.end());
+        return *it;
+    };
+    CHECK(!app::inspect(card(id), client.view()).unavailable.empty());
+    CHECK(client.session.play(card(id).card.instance, enemy));
+    room.apply(client, Error::ConditionNotMet);
+    CHECK(client.session.play(card(5).card.instance, enemy));
+    room.apply(client);
+    CHECK(client.view().enemy.poison == 4);
+    const auto preview = app::inspect(card(id), client.view());
+    CHECK(preview.unavailable.empty() && preview.compact.find('8') != std::string::npos);
+    const int health = client.view().enemy.health;
+    CHECK(client.session.play(card(id).card.instance, enemy));
+    room.apply(client);
+    CHECK(client.view().enemy.poison == 0 && client.view().enemy.health == health - 8);
+}
+
 void cardPreview() {
+    researcherPreview();
     poisonPreview(false);
     poisonPreview(true);
 

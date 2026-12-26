@@ -66,7 +66,7 @@ if (@($redist).Count -ne 1) { throw 'Cannot identify the official x86 VC Redist 
 $engine = Join-Path $root 'third_party\cocos2d-x\external\win32-specific'
 $engineDlls = @{ 'glew32.dll' = 'gles'; 'zlib1.dll' = 'zlib' }
 $systemDlls = @('kernel32.dll','user32.dll','gdi32.dll','shell32.dll','advapi32.dll',
-    'winmm.dll','version.dll','opengl32.dll','ws2_32.dll','msvcrt.dll','ucrtbase.dll')
+    'winmm.dll','version.dll','opengl32.dll','ws2_32.dll','iphlpapi.dll','msvcrt.dll','ucrtbase.dll')
 $files = [ordered]@{ 'CoopDeckbuilder.exe' = $exe }
 $queue = New-Object 'System.Collections.Generic.Queue[string]'
 $queue.Enqueue('CoopDeckbuilder.exe')

@@ -73,11 +73,21 @@ class GameRoom : public std::enable_shared_from_this<GameRoom> {
             });
     }
 
+    void refreshAddresses(bool cycle = false) {
+        std::vector<std::string> labels;
+        for (const auto& item : localAddresses()) {
+            const char* label = item.link == LinkType::Wifi ? "Wi-Fi   " : "ÓÐÏß   ";
+            labels.push_back(label + item.ip);
+        }
+        ui.updateHostAddresses(std::move(labels), cycle);
+    }
+
     void back() {
         scene = nullptr;
         finished = pending = false;
         link->leave();
         room.returnToLobby();
+        if (ui.host) refreshAddresses();
         redraw = true;
     }
 
@@ -155,12 +165,19 @@ class GameRoom : public std::enable_shared_from_this<GameRoom> {
             return;
         }
         if (ui.busy) return;
+        if (key == 'i' || key == 'f') {
+            // Host-only display actions. Do not modify the listener or send a room command.
+            if (!ui.host) return;
+            refreshAddresses(key == 'i');
+            redraw = true;
+            return;
+        }
         ui.message.clear();
         if (!ui.connected) {
             if (key == 'h') {
                 peer = std::make_unique<Peer>();
                 peer->listenOn(port);
-                ui.address = localAddress();
+                refreshAddresses();
                 ui.host = ui.connected = true;
                 attach();
                 publish();

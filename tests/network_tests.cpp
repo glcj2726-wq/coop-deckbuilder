@@ -4,6 +4,7 @@
 #include <stdexcept>
 #ifdef _WIN32
 #include "network/tcp.h"
+#include "network/lobby_scene.h"
 #include <thread>
 #include <atomic>
 #include <chrono>
@@ -103,6 +104,58 @@ namespace
         }
         throw std::runtime_error("receive timeout");
     }
+    void addresses()
+    {
+        Peer winsock;
+        constexpr auto wifi = LinkType::Wifi, ethernet = LinkType::Ethernet;
+        // Synthetic adapters only. Membership in 100.64/10 does not identify a VPN.
+        std::vector<LanAddress> bad{
+            {"100.70.0.1", LinkType::Other, true, false, true, true, 1},
+            {"172.18.0.1", ethernet, true, false, true, true, 1},
+            {"192.168.2.2", wifi, false, true, true, true, 1},
+            {"192.168.2.3", ethernet, true, true, false, true, 1},
+            {"127.0.0.1", ethernet, true, true, true, false, 1},
+            {"169.254.42.1", wifi, true, true, true, false, 1},
+            {"0.0.0.0", wifi, true, true, true, false, 1},
+            {"224.0.0.1", wifi, true, true, true, true, 1},
+            {"invalid", wifi, true, true, true, true, 1}
+        };
+        check(selectLanAddresses({}).empty() && selectLanAddresses(bad).empty(), "no LAN");
+        bad.push_back({"10.0.0.7", ethernet, true, true, true, false, 1});
+        check(selectLanAddresses(bad).size() == 1, "direct cable without gateway");
+        bad.push_back({"100.72.1.2", wifi, true, true, true, true, 50});
+        auto selected = selectLanAddresses(bad);
+        check(selected.size() == 2 && selected[0].ip == "100.72.1.2", "physical campus Wi-Fi");
+        bad.push_back({"192.168.2.9", ethernet, true, true, true, true, 10});
+        bad.push_back(bad.back());
+        selected = selectLanAddresses(bad);
+        check(selected.size() == 3 && selected[0].ip == "192.168.2.9" &&
+              selected[1].link == wifi && selected[2].ip == "10.0.0.7", "metric, alternate, duplicate");
+    }
+
+    void addressRefresh()
+    {
+        LobbyView view;
+        view.updateHostAddresses({});
+        check(view.hostAddresses.empty() && view.addressIndex == 0, "offline at creation");
+        view.updateHostAddresses({"wifi"});
+        check(view.hostAddresses.at(view.addressIndex) == "wifi", "online after refresh");
+        view.updateHostAddresses({"wired", "wifi"});
+        check(view.addressIndex == 1, "keep address despite reordering");
+        view.updateHostAddresses({"wired", "wifi"}, true);
+        check(view.addressIndex == 0, "cycle wraps");
+        view.updateHostAddresses({"wired", "wifi"}, true);
+        view.updateHostAddresses({"wifi", "wired"});
+        check(view.hostAddresses.at(view.addressIndex) == "wifi", "keep manual choice");
+        view.updateHostAddresses({"new", "wired"}, true);
+        check(view.addressIndex == 0, "lost choice falls back to first even on cycle");
+        view.updateHostAddresses({"new", "wired"}, true);
+        view.updateHostAddresses({"other"});
+        check(view.addressIndex == 0 && view.hostAddresses.at(0) == "other", "list shrank");
+        view.updateHostAddresses({}, true);
+        check(view.hostAddresses.empty() && view.addressIndex == 0, "lost all addresses");
+    }
+
     void tcp()
     {
         Peer server, client, extra;
@@ -156,6 +209,10 @@ int main(int argc, char **argv)
         else if (name == "sync")
             sync();
 #ifdef _WIN32
+        else if (name == "addresses") {
+            addresses();
+            addressRefresh();
+        }
         else if (name == "tcp")
             tcp();
 #endif

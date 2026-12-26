@@ -52,9 +52,21 @@ std::string cardRules(Id id) {
     return text;
 }
 
+bool researcherHasCatalyst() {
+    // The label and artwork may exist before the card joins the starter deck.
+    const auto& catalog = content::catalog();
+    const auto& deck = catalog.characters.at(content::Role::Researcher).deck;
+    const auto card = catalog.definitions.find(content::catalystId);
+    return card != catalog.definitions.end() && card->second.effects.size() == 1 &&
+           card->second.effects.front().type == EffectType::Detonate &&
+           std::find(deck.begin(), deck.end(), content::catalystId) != deck.end();
+}
+
 std::string skillText(Id role) {
     if (role == 1) return "每打出一张给列车加盾的牌得 1 个零件，集满 3 个自动消耗，修复 4 点耐久。";
-    if (role == 2) return "打出施毒牌积累毒层。敌人行动前，按毒层数扣血，再减少 1 层。";
+    if (role == 2) return researcherHasCatalyst()
+        ? "专属牌「毒素催化」清空毒层，每层 2 点普通伤害，可被盾抵挡。无毒不可用。"
+        : "打出施毒牌积累毒层。敌人行动前，按毒层数扣血，再减少 1 层。";
     return "此角色暂无能力说明。";
 }
 
@@ -99,7 +111,8 @@ CardInfo inspect(const CardView& card, const View& view) {
             // CardView already holds the total, before shields, even on a lethal play.
             if (!view.enemy.poison) info.unavailable = "无毒，无法催化";
             info.compact = view.enemy.poison ? "清毒 · "+n+" 伤害" : "无毒 · 不可用";
-            info.detail = "消耗全部 "+to_string(view.enemy.poison)+" 层毒，抵盾前伤害 "+n;
+            info.detail = view.enemy.poison ? "清空 "+to_string(view.enemy.poison)+" 层毒，抵盾前伤害 "+n
+                                            : "先施毒，每层 2 点普通伤害";
             continue;
         }
         if (bonus && e.type == EffectType::Poison && e.amount > 0) {

@@ -147,7 +147,7 @@ private:
         relics->setPosition(at(838,46));
         addChild(relics);
         portrait(1,271,"engineer","车盾攒零件 · 满 3 修 4");
-        portrait(2,687,"researcher","先施毒 · 敌动前毒伤");
+        portrait(2,687,"researcher",app::researcherHasCatalyst() ? "专属牌 · 毒素催化" : "先施毒 · 敌动前毒伤");
         imageButton(this,"go",480,485,456,81,[this] { adventure::startEscort(chosen_); });
     }
 
@@ -209,9 +209,12 @@ private:
         const auto& member = catalog.characters.at(content::roleFromId(role));
         std::map<battle::Id,int> counts;
         for (auto id : member.deck) ++counts[id];
+        const bool showCatalyst = role == 2 && app::researcherHasCatalyst();
         plaque(this,155,12,650,86);
-        caption(this,member.name+"    /    初始牌组   "+to_string(member.deck.size())+" 张",480,37,23);
-        caption(this,app::skillText(role),480,72,17,ivory);
+        caption(this,member.name+"    /    初始牌组   "+to_string(member.deck.size())+" 张",480,showCatalyst ? 30 : 37,23);
+        caption(this,app::skillText(role),480,showCatalyst ? 57 : 72,17,ivory);
+        if (showCatalyst)
+            caption(this,"敌人出手前，剩余毒层会造成等量毒伤，无视护盾，随后减 1 层。",480,81,15,brass);
         constexpr int perPage = 6;
         const int pages = (static_cast<int>(counts.size())+perPage-1)/perPage;
         int index = 0;

@@ -3,6 +3,8 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <algorithm>
 #include <chrono>
 #include <stdexcept>
 
@@ -64,23 +66,70 @@ namespace
 
 namespace net
 {
-    std::string localAddress()
+    std::vector<LanAddress> selectLanAddresses(std::vector<LanAddress> candidates)
     {
-        char name[256]{};
-        addrinfo hints{}, *list = nullptr;
-        hints.ai_family = AF_INET;
-        hints.ai_socktype = SOCK_STREAM;
-        if (gethostname(name, sizeof(name)) || getaddrinfo(name, nullptr, &hints, &list))
-            return "127.0.0.1";
-        char address[INET_ADDRSTRLEN] = "127.0.0.1";
-        for (auto* item = list; item; item = item->ai_next)
-        {
-            auto ip = reinterpret_cast<sockaddr_in*>(item->ai_addr)->sin_addr;
-            if (ip.S_un.S_un_b.s_b1 == 127 || ip.S_un.S_un_b.s_b1 == 169) continue;
-            if (InetNtopA(AF_INET, &ip, address, sizeof(address))) break;
+        auto unsuitable = [](const LanAddress& item) {
+            if (!item.connected || !item.hardware || !item.preferred || item.link == LinkType::Other)
+                return true;
+            IN_ADDR address{};
+            if (InetPtonA(AF_INET, item.ip.c_str(), &address) != 1) return true;
+            const auto bytes = address.S_un.S_un_b;
+            // Campus Wi-Fi can use shared space (100.64/10). Identify tunnels by
+            // interface, never by rejecting an entire shared or private prefix.
+            return !bytes.s_b1 || bytes.s_b1 == 127 || bytes.s_b1 >= 224 ||
+                   (bytes.s_b1 == 169 && bytes.s_b2 == 254);
+        };
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(), unsuitable), candidates.end());
+        std::sort(candidates.begin(), candidates.end(), [](const LanAddress& a, const LanAddress& b) {
+            if (a.gateway != b.gateway) return a.gateway;
+            if (a.metric != b.metric) return a.metric < b.metric;
+            return a.ip < b.ip;
+        });
+        std::vector<LanAddress> result;
+        for (const auto& item : candidates)
+            if (std::none_of(result.begin(), result.end(), [&](const LanAddress& x){ return x.ip == item.ip; }))
+                result.push_back(item);
+        return result;
+    }
+
+    std::vector<LanAddress> localAddresses()
+    {
+        // Adapter enumeration can change size between calls. Failure should not
+        // stop the server or advertise localhost as an address for another PC.
+        ULONG size = 15 * 1024;
+        std::vector<unsigned char> buffer;
+        IP_ADAPTER_ADDRESSES* first = nullptr;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            buffer.resize(size);
+            first = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+            const auto status = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_GATEWAYS |
+                GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_ANYCAST,
+                nullptr, first, &size);
+            if (status == NO_ERROR) break;
+            if (status != ERROR_BUFFER_OVERFLOW || attempt == 2) return {};
         }
-        freeaddrinfo(list);
-        return address;
+        std::vector<LanAddress> candidates;
+        for (auto* a = first; a; a = a->Next) {
+            const auto link = a->IfType == IF_TYPE_IEEE80211 ? LinkType::Wifi :
+                              a->IfType == IF_TYPE_ETHERNET_CSMACD ? LinkType::Ethernet : LinkType::Other;
+            if (link == LinkType::Other || !a->Ipv4Enabled) continue;
+            MIB_IF_ROW2 row{};
+            row.InterfaceLuid = a->Luid;
+            if (GetIfEntry2(&row) != NO_ERROR) continue;
+            const bool connected = a->OperStatus == IfOperStatusUp &&
+                                   row.MediaConnectState != MediaConnectStateDisconnected;
+            const bool physical = row.InterfaceAndOperStatusFlags.HardwareInterface != 0;
+            for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
+                const auto* addr = u->Address.lpSockaddr;
+                if (!addr || addr->sa_family != AF_INET) continue;
+                const auto* ip = &reinterpret_cast<const sockaddr_in*>(addr)->sin_addr;
+                char text[INET_ADDRSTRLEN]{};
+                if (InetNtopA(AF_INET, ip, text, sizeof(text)))
+                    candidates.push_back({text, link, connected, physical, u->DadState == IpDadStatePreferred,
+                                          a->FirstGatewayAddress != nullptr, a->Ipv4Metric});
+            }
+        }
+        return selectLanAddresses(std::move(candidates));
     }
 
     Peer::Peer()

@@ -26,5 +26,6 @@ struct CardInfo {
 };
 CardInfo inspect(const battle::CardView& card, const battle::View& view);
 std::string cardRules(battle::Id id);
+bool researcherHasCatalyst();
 std::string skillText(battle::Id role);
 } // namespace app
