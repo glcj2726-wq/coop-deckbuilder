@@ -1,4 +1,6 @@
 #include "app/battle_cockpit.h"
+#include "app/brass.h"
+#include "app/battle_inspection.h"
 #include "content/battle_adapter.h"
 
 #include <algorithm>
@@ -48,11 +50,6 @@ Sprite* picture(Node* parent, const string& path, Vec2 position, Size size) {
 
 Sprite* asset(Node* parent, const string& name, Vec2 position, Size size) {
     return picture(parent,"train/cockpit/"+name+".png",position,size);
-}
-
-void divider(DrawNode* canvas, float x) {
-    canvas->drawSegment(at(x,325),at(x,355),1.f,Color4F(0.55f,0.37f,0.18f,1));
-    canvas->drawSegment(at(x+2,327),at(x+2,353),0.7f,Color4F(0.22f,0.16f,0.10f,1));
 }
 
 void bar(DrawNode* canvas, float x, float y, float width, int current, int max,
@@ -187,96 +184,156 @@ std::string relicName(battle::Id id) {
 
 void status(Node* hud, const Skin& skin, const View& v,
             const EnemyArt& enemy, int enemyMax, const View* before) {
-    const bool coop = v.players.size() > 1;
-    const float playerX = 260, enemyX = coop ? 717.f : 646.f;
-    auto* draw = DrawNode::create();
+    const bool coop=v.players.size()>1;
+    const Color3B blue(98,234,255);
+    const auto trainW=coop ? 217.f : 284.f;
+    const auto playerW=coop ? 256.f : 364.f;
+    const auto enemyX=coop ? 686.f : 648.f;
+    auto* draw=DrawNode::create();
     hud->addChild(draw);
-    divider(draw,playerX);
-    divider(draw,enemyX);
-    if (coop) divider(draw,494);
-
-    write(hud,skin,"列车  "+to_string(v.train.health)+"/"+to_string(v.maxTrainDurability),at(77,333),14);
-    write(hud,skin,"盾 "+to_string(v.train.shield),at(146,333),14);
-    bar(draw,24,346,140,v.train.health,v.maxTrainDurability,before ? before->train.health : v.train.health);
-    if (v.relicIds.empty()) {
-        write(hud,skin,"无遗物",at(211,341),14,muted);
-    } else {
-        for (std::size_t i=0;i<v.relicIds.size();++i) {
-            const auto pos = at(206.f+(static_cast<float>(i)-(v.relicIds.size()-1)*0.5f)*25.f,340);
-            const auto [name,size] = relicTile(v.relicIds[i]);
-            auto* badge = PaintedControl::create({22,25},{});
-            badge->setPosition(pos);
-            hud->addChild(badge);
-            plate(badge,{11,12.5f},{22,25});
-            if (*name) asset(badge,name,{11,12.5f},size);
-            else write(badge,skin,to_string(v.relicIds[i]),{11,12.5f},11);
-            auto* tip = Tooltip::create(relicName(v.relicIds[i]),skin);
-            hud->addChild(tip,4);
-            badge->setHoverHandler([tip,pos](bool inside, Vec2) {
-                if (inside) tip->showAt(pos);
-                else tip->hide();
-            });
-        }
+    const auto section=[&](float left,float width) {
+        brassui::plate(draw,at(left+width/2,305),{width,72});
+    };
+    section(0,trainW);
+    section(trainW,playerW);
+    section(enemyX,960-enemyX);
+    // Bars go on top of the opaque metal frames.
+    auto* meters=DrawNode::create();
+    hud->addChild(meters);
+    write(hud,skin,"列车 "+to_string(v.train.health)+"/"+to_string(v.maxTrainDurability),
+          at(trainW*.34f,294),23,v.train.health<=4 ? Color3B(255,138,85) : cream,trainW*.59f);
+    write(hud,skin,"车盾 "+to_string(v.train.shield),at(trainW*.79f,294),22,blue,trainW*.35f);
+    bar(meters,20,317,trainW-40,v.train.health,v.maxTrainDurability,
+        before?before->train.health:v.train.health,v.train.health<=4);
+    const auto hp=[](std::optional<Id> role,int n){return to_string(n)+"/"+to_string(roleHealth(role,n));};
+    const float left=trainW+(coop?15.f:69.f);
+    if (!coop) asset(hud,v.roleId==2?"researcher":"engineer",at(trainW+36,305),{52,52});
+    write(hud,skin,roleName(v.roleId)+" "+hp(v.roleId,v.player.health),
+          at(left+68,291),21,cream,131);
+    write(hud,skin,"自身盾 "+to_string(v.player.shield),at(left+182,291),18,blue,89);
+    const bool compact=coop && !v.relicIds.empty();
+    const float track=v.roleId==1 ? (compact?56.f:100.f) : (compact?142.f:213.f);
+    bar(meters,left+3,317,track,v.player.health,roleHealth(v.roleId,v.player.health),
+        before?before->player.health:v.player.health);
+    if (v.roleId==1) {
+        for (int i=0;i<3;++i) asset(hud,i<v.parts?"nut":"socket",at(left+(compact?72.f:116.f)+21*i,319),{19,18});
+        write(hud,skin,to_string(v.parts)+"/3",at(left+(compact?143.f:193.f),318),17);
     }
-
-    asset(hud,v.roleId == 2 ? "researcher" : "engineer",at(287,340),{47,47});
-    const auto maxHealth = roleHealth(v.roleId,v.player.health);
-    write(hud,skin,roleName(v.roleId)+"  "+to_string(v.player.health)+"/"+to_string(maxHealth),
-          at(376,333),14);
-    write(hud,skin,"盾 "+to_string(v.player.shield),at(458,333),14);
-    bar(draw,318,346,v.roleId == 1 && coop ? 77.f : 126.f,v.player.health,maxHealth,
-        before ? before->player.health : v.player.health);
-    if (v.roleId == 1) {
-        const float partStart = coop ? 412.f : 500.f;
-        for (int i=0;i<3;++i)
-            asset(hud,i<v.parts ? "nut" : "socket",at(partStart+i*20,349),{17,16});
-        write(hud,skin,to_string(v.parts)+"/3",at(partStart+68,348),13);
+    for (std::size_t i=0;i<v.relicIds.size();++i) {
+        const auto id=v.relicIds[i];
+        const auto [name,size]=relicTile(id);
+        const float step=coop ? 24.f : 29.f;
+        const auto pos=coop ? at(left+201.f-step*static_cast<float>(i),319)
+                            : at(left+264.f-step*static_cast<float>(i),305);
+        auto* badge=PaintedControl::create({step,coop?23.f:38.f},{});
+        badge->setPosition(pos);
+        hud->addChild(badge);
+        const auto center=Vec2(step/2,coop?11.5f:19.f);
+        plate(badge,center,badge->getContentSize());
+        if (*name) asset(badge,name,center,size*(coop?1.f:1.38f));
+        auto* tip=Tooltip::create(relicName(id),skin);
+        hud->addChild(tip,5);
+        badge->setHoverHandler([tip,pos](bool inside,Vec2) {
+            if (inside) tip->showAt(pos); else tip->hide();
+        });
     }
-
-    for (const auto& peer : v.players) {
-        if (peer.unit.actor == v.player.actor) continue;
-        asset(hud,peer.roleId == 2 ? "researcher" : "engineer",at(520,340),{43,43});
-        const auto maxPeer = roleHealth(peer.roleId,peer.unit.health);
-        write(hud,skin,roleName(peer.roleId)+" "+to_string(peer.unit.health)+"/"+to_string(maxPeer)+
-              "  盾"+to_string(peer.unit.shield),at(615,332),14,cream,143);
-        int peerBefore=peer.unit.health;
-        if (before) for (const auto& previous : before->players)
-            if (previous.unit.actor==peer.unit.actor) peerBefore=previous.unit.health;
-        bar(draw,546,353,79,peer.unit.health,maxPeer,peerBefore);
-        write(hud,skin,"能"+to_string(peer.energy)+"  牌"+to_string(peer.handCount)+
-              (v.phase == Phase::Finished ? "" : peer.ended ? "  已结束" : "  行动中"),at(625,346),13,cream,145);
+    for (const auto& peer:v.players) {
+        if (peer.unit.actor==v.player.actor) continue;
+        section(trainW+playerW,enemyX-trainW-playerW);
+        write(hud,skin,roleName(peer.roleId)+" "+hp(peer.roleId,peer.unit.health)+"  盾 "+to_string(peer.unit.shield),
+              at(580,291),18,cream,181);
+        write(hud,skin,"能 "+to_string(peer.energy)+"   牌 "+to_string(peer.handCount)+
+              (v.phase==Phase::Finished?"":peer.ended?"   已结束":"   行动中"),at(580,318),16,blue,181);
     }
-
-    const auto center = at(enemyX+27,341);
-    if (enemy.type == adventure::EnemyType::Raider) {
-        asset(hud,"raider",center,{40,40});
-    } else {
-        // Use the same texture as the world sprite, cropped to the driver's face.
-        auto* face = Sprite::create(string("train/")+enemy.image,enemy.portrait);
-        if (face) {
-            face->setScale(40.f/face->getContentSize().width);
-            face->setPosition(center);
-            hud->addChild(face);
-        }
+    const auto center=at(enemyX+38,305);
+    if (enemy.type==adventure::EnemyType::Raider) asset(hud,"raider",center,{50,50});
+    else if (auto* face=Sprite::create(string("train/")+enemy.image,enemy.portrait)) {
+        face->setScale(50/face->getContentSize().width);
+        face->setPosition(center);
+        hud->addChild(face);
     }
-    write(hud,skin,enemy.name+"  "+to_string(v.enemy.health)+"/"+to_string(enemyMax),
-          at(enemyX+(coop ? 109.f : 116.f),333),14,cream,coop ? 109.f : 130.f);
-    bar(draw,enemyX+53,346,103,v.enemy.health,enemyMax,before ? before->enemy.health : v.enemy.health,true);
-    if (auto* poison = picture(hud,"train/icons/poison-bottle.png",at(898,333),{16,16}))
-        poison->setColor(green);
-    write(hud,skin,"毒 "+to_string(v.enemy.poison),at(926,333),14,green);
-    write(hud,skin,"盾 "+to_string(v.enemy.shield),at(914,347),13);
+    const float mid=(960+enemyX+51)/2;
+    write(hud,skin,enemy.name+" "+to_string(v.enemy.health)+"/"+to_string(enemyMax),
+          at(mid-30,290),20,cream,coop?135.f:168.f);
+    write(hud,skin,"盾 "+to_string(v.enemy.shield),at(919,290),18,blue,56);
+    bar(meters,enemyX+70,317,769-enemyX,v.enemy.health,enemyMax,
+        before?before->enemy.health:v.enemy.health,true);
+    write(hud,skin,"中毒 "+to_string(v.enemy.poison),at(896,318),18,v.enemy.poison?green:muted,91);
+    asset(hud,"round",at(480,26),{179,52});
+    write(hud,skin,"第 "+to_string(v.round)+" 回合",at(480,26),20,cream,127);
 }
 
-void turn(Node* hud, const Skin& skin, const View& v, const EnemyArt& enemy) {
-    asset(hud,"round",at(480,30),{153,48});
-    write(hud,skin,"第 "+to_string(v.round)+" 回合",at(480,30),17,cream,102);
+Vec2 slotPoint(std::size_t index,std::size_t count,bool selected) {
+    const float slot=static_cast<float>(index)-(static_cast<float>(count)-1)*.5f;
+    return at(490+slot*124,selected?433.f:438.f);
+}
+
+void preview(Node* hud,const Skin& skin,const View& v,const EnemyArt& enemy,const Rect& bounds,
+             const CardView* card,bool selected) {
+    if (v.phase==Phase::Finished) return;
+    const auto p=app::forecast(v,card);
+    const auto now=app::forecast(v);
+    const Color3B blue(105,238,255), danger(255,150,98);
+    const auto risk=[](const app::Forecast& f) -> string {
+        if (f.cancelled) return f.enemy.health ? "毒伤致命 · 取消攻击" : "击毁 · 取消攻击";
+        const bool train=f.threatened.actor.kind==Kind::Train;
+        const auto remaining=f.threatened.health-f.loss;
+        const auto block="盾挡 "+to_string(f.absorbed)+" · ";
+        if (!f.loss) return block+(train?"耐久不变":"生命不变");
+        return block+(remaining ? (train?"耐久":"生命")+string(" -")+to_string(f.loss)
+                                : (train?"耐久 -":"生命 -")+to_string(f.loss)+"  致命");
+    };
     if (v.intent) {
-        const float y = enemy.intentY;
-        asset(hud,"intent",at(enemy.centerX,y),{216,67});
-        write(hud,skin,"攻击"+actorName(v,v.intent->target,enemy.name)+"  "+to_string(v.intent->damage),
-              at(enemy.centerX+21,y-14),17,cream,164);
+        brassui::plate(hud,at(814,81),{265,61},true,now.loss>0);
+        write(hud,skin,"预告  攻击"+actorName(v,v.intent->target,enemy.name)+"  "+to_string(v.intent->damage),
+              at(814,68),19,cream,240);
+        write(hud,skin,risk(now),at(814,93),18,now.loss?danger:blue,240);
     }
+    if (!card) return;
+    auto* d=DrawNode::create();
+    hud->addChild(d);
+    const auto glow=[&](float x,float y,float w,float h,bool hostile=false) {
+        auto c=hostile ? Color4F(1,.46f,.12f,1) : Color4F(.15f,.88f,1,1);
+        const Vec2 corners[]={at(x,y),at(x+w,y),at(x+w,y+h),at(x,y+h)};
+        for (int i=0;i<4;++i) {
+            auto a=corners[i],b=corners[(i+1)%4];
+            d->drawSegment(a,b,5,{c.r,c.g,c.b,.17f});
+            d->drawSegment(a,b,1.45f,c);
+        }
+    };
+    const bool guard=p.self.shield>v.player.shield, brace=p.train.shield>v.train.shield;
+    const bool coop=v.players.size()>1;
+    string effect;
+    if (!p.valid) {
+        effect=app::inspect(*card,v).unavailable;
+        if (effect.empty()) effect="当前不可出牌";
+    } else {
+        const auto delta=[](int a,int b){return to_string(a)+" → "+to_string(b);};
+        if (guard) {
+            glow(coop?220.f:287.f,272,coop?250.f:358.f,66);
+            effect="自身盾 "+delta(v.player.shield,p.self.shield)+"  ·  不护车";
+        }
+        if (brace) {
+            glow(4,272,coop?209.f:276.f,66);
+            effect="车盾 "+delta(v.train.shield,p.train.shield);
+            if (v.roleId==1) effect+=v.parts==2 && !p.parts ?
+                "  ·  修复 "+to_string(p.repair)+"，耐久 "+to_string(p.train.health) :
+                "  ·  零件 "+to_string(p.parts)+"/3";
+        }
+        if (!card->choices.empty()) {
+            glow(bounds.getMinX(),540-bounds.getMaxY(),bounds.size.width,bounds.size.height,true);
+            if (!effect.empty()) effect+="  /  ";
+            if (v.enemy.poison && !p.enemy.poison) effect+="清毒 "+to_string(v.enemy.poison)+"  ";
+            if (p.dealt || p.shieldHit)
+                effect+="敌盾挡 "+to_string(p.shieldHit)+"  实伤 "+to_string(p.dealt)+"  ";
+            if (p.enemy.poison>v.enemy.poison) effect+="毒层 "+delta(v.enemy.poison,p.enemy.poison);
+        }
+    }
+    brassui::plate(hud,at(346,232),{552,64},true,!p.valid);
+    write(hud,skin,(selected?"已选  ":"预览  ")+effect,at(346,219),19,p.valid?cream:danger,515);
+    if (p.valid && v.intent)
+        write(hud,skin,"出牌后预计  "+risk(p),at(346,244),17,p.loss?danger:blue,518);
+    else write(hud,skin,"查看战斗手册了解条件",at(346,244),16);
 }
 
 void instruments(Node* hud, const Skin& skin, const View& v,const View* before) {
@@ -303,28 +360,34 @@ void instruments(Node* hud, const Skin& skin, const View& v,const View* before) 
     needle->drawDot(Vec2::ZERO,4.f,Color4F(0.38f,0.20f,0.08f,1));
     needle->drawDot(Vec2::ZERO,2.f,Color4F(1,0.71f,0.24f,1));
     plate(hud,at(86,516),{109,27});
-    write(hud,skin,"能量 "+to_string(v.energy)+"/3",at(86,515),16);
+    write(hud,skin,"能量 "+to_string(v.energy)+"/3",at(86,515),18);
 }
 
-Node* handCard(Node* hud, const Skin& skin, const CardData& data, Vec2 center,
+Control* handCard(Node* hud, const Skin& skin, const CardData& data, Vec2 center,
               float angle, bool enabled, bool selected, Click click) {
-    const Size size(113,151);
+    const Size size(118,171);
     auto* card = PaintedControl::create(size,std::move(click));
     card->setPosition(center);
     card->setRotation(angle);
     hud->addChild(card,selected ? 2 : 1);
-    if (auto* face = asset(card,"paper",{56.5f,75.5f},size)) card->setFace(face);
-    else plate(card,{56.5f,75.5f},size);
-    croppedArt(card,data.image,{56.5f,99},{100,87});
-    auto* badge = DrawNode::create();
+    if (auto* face=asset(card,"paper",{59,85.5f},size)) card->setFace(face);
+    else plate(card,{59,85.5f},size);
+    croppedArt(card,data.image,{59,115},{106,96});
+    auto* badge=DrawNode::create();
     card->addChild(badge);
-    badge->drawDot({14,136},14,Color4F(0.9f,0.65f,0.31f,1));
-    badge->drawDot({14,136},12,Color4F(0.05f,0.14f,0.16f,1));
-    write(card,skin,data.cost,{14,136},16);
-    write(card,skin,data.title,{57,44},17,ink,101);
-    auto* effects = write(card,skin,data.effect,{57,21},13,ink,101);
-    if (effects->getContentSize().height*effects->getScale() > 28)
-        effects->setScale(28/effects->getContentSize().height);
+    badge->drawDot({15,155},16,Color4F(.9f,.65f,.31f,1));
+    badge->drawDot({15,155},14,Color4F(.05f,.14f,.16f,1));
+    write(card,skin,data.cost,{15,155},19);
+    write(card,skin,data.title,{59,51},20,ink,106);
+    string line=data.effect;
+    const auto split=line.find('\n');
+    if (split!=string::npos) {
+        line.replace(split,1," · ");
+        if (line.find("伤害 ")==0) line.erase(string("伤").size(),string("害 ").size());
+        const auto poison=line.find("中毒 ");
+        if (poison!=string::npos) line.erase(poison,string("中").size());
+    }
+    write(card,skin,line,{59,24},17,ink,107);
     card->frameCards(selected);
     card->setEnabled(enabled);
     return card;
@@ -340,15 +403,15 @@ void lever(Node* hud, const Skin& skin, const string& caption, bool enabled, Cli
 }
 
 void hint(Node* hud, const Skin& skin, const string& message) {
-    write(hud,skin,message,at(884,419),14,cream,104);
+    write(hud,skin,message,at(860,377),17,cream,174);
 }
 
 void logButton(Node* hud, const Skin& skin, Click click) {
     auto* control = PaintedControl::create({94,34},std::move(click));
-    control->setPosition(at(891,387));
+    control->setPosition(at(900,25));
     hud->addChild(control);
     plate(control,{47,17},{94,33});
     control->setFace(asset(control,"book",{21,17},{34,27}));
-    write(control,skin,"日志",{62,17},14);
+    write(control,skin,"日志",{62,17},16);
 }
 } // namespace cockpit

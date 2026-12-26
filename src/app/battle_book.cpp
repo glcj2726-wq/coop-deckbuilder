@@ -1,4 +1,5 @@
 #include "app/battle_book.h"
+#include "app/brass.h"
 #include "app/battle_cockpit.h"
 #include "content/battle_adapter.h"
 #include <algorithm>
@@ -61,15 +62,13 @@ void book(Node* root,const Skin& skin,const View& v,const app::PersonalPiles& pi
         root->addChild(b);
     };
     const auto panel=[&](int x,int y,int w,int h) {
-        auto* face=GamePanel::create({float(w),float(h)},skin);
-        face->setPosition(pos(x,y));
-        root->addChild(face);
+        brassui::plate(root,pos(x,y),{float(w),float(h)},w>=480);
     };
     if (tab==Page::Pause || tab==Page::Quit) {
         const bool confirm = tab==Page::Quit;
-        panel(480,269,492,229);
+        panel(480,269,540,263);
         label(root,skin,confirm ? "确认离开护送？" : "战斗暂停",480,206,26,430,amber);
-        label(root,skin,confirm ? "退出后本局进度将丢失，不会结算奖励。" : "单机已暂停，继续后保留当前选择。",
+        label(root,skin,confirm ? "退出后本局进度将丢失，不会结算奖励。" : "战斗已暂停，继续后保留当前选择。",
               480,261,18,438);
         // Put the destructive action away from the first click, even on a double tap.
         if (confirm) {
@@ -94,25 +93,35 @@ void book(Node* root,const Skin& skin,const View& v,const app::PersonalPiles& pi
     section(Page::Discard,"弃牌堆 "+to_string(v.discardCount),576);
     section(Page::Status,"状态与遗物",768);
     if (tab==Page::Status) {
-        const auto row=[&](int y,const string& title,const string& description) {
-            label(root,skin,title,167,y,17,130,amber);
-            label(root,skin,description,245,y,16,605,ivory,true);
+        const auto shield=[&](int x,bool train){
+            panel(x,198,370,88);
+            label(root,skin,train?"车盾  "+to_string(v.train.shield):"自身盾  "+to_string(v.player.shield),
+                  x,179,21,312,mint);
+            label(root,skin,train?"加固车厢、掩护射击只保护列车":"防御只保护自己，不会替列车挡伤",
+                  x,214,18,339);
         };
-        row(179,role==1 ? "零件 "+to_string(v.parts)+"/3" : "研究员",app::skillText(role));
-        row(215,"敌人毒层 "+to_string(v.enemy.poison),"出手前按剩余毒层扣血，无视护盾，随后减 1 层。毒伤致死则取消攻击。");
-        row(251,"护盾","受到普通伤害时先消耗护盾。列车和玩家在下回合开始时清盾。");
-        row(287,"待发车盾 "+to_string(v.pendingTrainShield),"遗物为你存下的列车护盾，下回合清盾后生效。");
-        if (v.relicIds.empty()) row(348,"随身遗物","尚未装备。单人选角页的「遗物体验」可以试玩。");
-        int y=330;
-        for (const auto id : v.relicIds) {
-            if (id<1 || id>3) {
-                row(y,relicName(id),"当前版本暂无这件遗物的说明。");
-                y+=43;
-                continue;
+        shield(286,false);
+        shield(674,true);
+        label(root,skin,"普通伤害先扣盾，再扣生命或耐久。下回合开始时清除我方旧盾。",
+              480,264,18,748,amber);
+        label(root,skin,role==1 ? "零件 "+to_string(v.parts)+"/3   ·   每张护车牌 +1，满 3 自动修 4 点耐久，不超过上限。"
+                               : app::skillText(role),480,297,18,746);
+        label(root,skin,"敌人中毒 "+to_string(v.enemy.poison)+" 层   ·   行动前按层数扣血，穿盾后毒层减 1。毒杀会取消攻击。",
+              480,327,18,743);
+        if (v.relicIds.empty()) label(root,skin,"本场未装备遗物",480,392,19,680,mint);
+        float y=v.relicIds.size()>2?356.f:376.f;
+        for (const auto id:v.relicIds) {
+            const auto type=static_cast<content::Relic>(id);
+            const char* tile=type==content::Relic::Battery?"battery":type==content::Relic::Armor?"armor":"amplifier";
+            if (auto* icon=Sprite::create(string("train/cockpit/")+tile+".png")) {
+                icon->setScale(26/icon->getContentSize().height);
+                icon->setPosition(pos(148,y));
+                root->addChild(icon);
             }
-            const auto relic = content::relicLabel(static_cast<content::Relic>(id));
-            row(y,relic.name,relic.description);
-            y+=43;
+            label(root,skin,relicName(id),176,y,18,121,amber,true);
+            label(root,skin,id>=1 && id<=3 ? content::relicLabel(type).description : "未知遗物",
+                  312,y,18,529,mint,true);
+            y+=v.relicIds.size()>2?31.f:38.f;
         }
     } else {
         const auto cards=rows(v,piles,tab);
@@ -120,8 +129,8 @@ void book(Node* root,const Skin& skin,const View& v,const app::PersonalPiles& pi
         const int pages=(std::max)(1,(count+3)/4);
         const int page=std::clamp(index,0,pages-1);
         const bool missing=tab!=Page::Hand && !piles.complete();
-        label(root,skin,tab==Page::Hand ? "按手牌位置展示  ·  当前出牌预览，伤害为抵盾前数值" :
-              "按牌种合并  ·  仅显示自己的牌，不代表抽取顺序",480,167,16,718);
+        label(root,skin,tab==Page::Hand ? "当前手牌预览含遗物加成，伤害为抵盾前数值。悬停手牌查看预计实损。" :
+              "牌堆仅显示自己的牌和基础效果，不计遗物加成，按种类合并并隐藏抽取顺序",480,167,16,718);
         if (!count) label(root,skin,missing ? "牌堆记录不完整，仅显示张数。" : "这里暂时没有牌。",480,309,21,530);
         for (int i=0;i<4 && page*4+i<count;++i) {
             const auto& entry = cards[page*4+i];
@@ -129,7 +138,7 @@ void book(Node* root,const Skin& skin,const View& v,const app::PersonalPiles& pi
             panel(static_cast<int>(x),static_cast<int>(y),365,114);
             if (auto* image=Sprite::create(cardArt(entry.id))) {
                 const auto size=image->getContentSize();
-                image->setScale(87/size.width,87/size.height);
+                image->setScale(87/(std::max)(size.width,size.height));
                 image->setPosition(pos(x-120,y));
                 root->addChild(image);
             }

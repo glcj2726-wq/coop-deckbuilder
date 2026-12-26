@@ -29,6 +29,9 @@ public:
     }};
 
     Run(app::Seat starter, std::uint32_t rewardSeed);
+    // Only the regular solo escort earns equipment. Explicit custom seats keep their loadout.
+    static content::Relic startingRelic(battle::Id role);
+    static Run escort(battle::Id player, battle::Id role, std::uint32_t rewardSeed);
     Step step() const { return step_; }
     Revision revision() const { return revision_; }
     // Only completed stops count. Choosing a supply card is still part of the stop.
@@ -54,6 +57,7 @@ private:
     void offerCards(bool supply);
     void depart(Station station);
 
+    bool escort_ = false;
     app::Seat seat_;
     app::TrainCondition train_;
     std::mt19937 random_;

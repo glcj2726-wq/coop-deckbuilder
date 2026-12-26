@@ -1,6 +1,7 @@
 #include "adventure/adventure_scene.h"
 #include "adventure/run.h"
 #include "app/battle_cockpit.h"
+#include "app/brass.h"
 #include "app/battle_scene.h"
 #include "app/menu_scene.h"
 
@@ -41,22 +42,7 @@ void art(Node* parent, const string& file, float x, float top, float w, float h)
 }
 
 void panel(Node* parent, float x, float top, float w, float h) {
-    auto* pen = DrawNode::create();
-    parent->addChild(pen);
-    pen->setPosition(at(x-w/2,top+h/2));
-    auto plate = [&](float inset, Color4F color) {
-        const float a = inset, r = w-a, t = h-a, cut = 12-a/2;
-        const Vec2 corners[] = {{a,a+cut},{a+cut,a},{r-cut,a},{r,a+cut},
-                                {r,t-cut},{r-cut,t},{a+cut,t},{a,t-cut}};
-        pen->drawSolidPoly(corners,8,color);
-    };
-    plate(0,{.045f,.028f,.02f,.93f});
-    plate(2,{.85f,.55f,.21f,1});
-    plate(4,{.045f,.13f,.14f,1});
-    for (float side : {14.f,w-14}) for (float edge : {13.f,h-13}) {
-        pen->drawDot({side,edge},3.4f,Color4F::BLACK);
-        pen->drawDot({side,edge+1},2.3f,{.87f,.60f,.31f,1});
-    }
+    brassui::plate(parent,at(x,top),{w,h},w>400);
 }
 
 GameButton* button(Node* page, const string& label, float x, float top, float width,
@@ -85,7 +71,9 @@ string stageName(std::size_t index) {
 }
 
 string departureInfo(const Run& run) {
-    string info = "下战开局车盾 +"+to_string(Run::stationShield);
+    const auto& kit=run.seat().equipment;
+    const bool armor=std::find(kit.begin(),kit.end(),content::Relic::Armor)!=kit.end();
+    string info = "下战车盾 "+to_string(Run::stationShield)+(armor?" + 装甲 6 = 16":"");
     if (Run::chapter.at(run.battleIndex()+1).enemy == EnemyType::ArmoredCommander) {
         const int aid = run.firstAidAmount();
         info += "    ·    急救 +"+to_string(aid)+"    出发生命 "+
@@ -131,14 +119,23 @@ private:
 
     void reward() {
         const bool supply = run_->step() == Step::Supply;
-        heading(supply ? "补给站  ·  加选一张牌" :
+        const bool battery=!supply && run_->battleIndex()==0;
+        if (battery) {
+            panel(this,480,33,410,52);
+            text(this,"首战胜利  ·  选一张牌入组",480,32,23,amber);
+            panel(this,480,104,741,82);
+            art(this,"cockpit/battery",188,104,54,65);
+            text(this,"获得遗物  ·  应急电池",460,87,23,amber);
+            text(this,"回合结束时有余能，下回合清盾后车盾 +3",460,118,18);
+            text(this,"已装备",754,102,23,mint);
+        } else heading(supply ? "补给站  ·  加选一张牌" :
                 "击退"+enemyArt(run_->encounter().enemy)->name+"  ·  选择战利品");
         const auto& catalog = content::catalog();
         const auto& deck = run_->seat().progress->deck;
         panel(this,480,478,764,91);
         tip_ = text(this,supply ? "补给站已排除刚拿到的「"+catalog.names.at(run_->rewards().back())+"」"
                                : "点击一张牌，确认后加入本局牌组",344,463,18);
-        text(this,supply ? departureInfo(*run_) :
+        text(this,battery ? stats(*run_) : supply ? departureInfo(*run_) :
                            "选牌后选择车站    ·    下一战  "+stageName(run_->battleIndex()+1),344,494,15,mint);
         confirm_ = button(this,supply ? "确认并出发" : "确认并选路线",718,478,217,[this] {
             if (run_->pick(revision_,selected_)) showStep(run_);
@@ -147,19 +144,25 @@ private:
         for (const auto id : run_->choices()) {
             const auto& def = catalog.definitions.at(id);
             auto effect = content::cardLabel(id,def.effects).description;
+            const string attack="对敌人造成 ";
+            if (effect.find(attack)==0) effect.replace(0,attack.size(),"对敌造成");
             const auto split = effect.find("，");
             if (split != string::npos) effect.replace(split,string("，").size(),"\n");
             const auto copies = std::count(deck.begin(),deck.end(),id);
-            CardData card{catalog.names.at(id),to_string(def.cost),"已持有 "+to_string(copies)+" 张",
+            // The reward belongs to the deck. Its printed effects exclude equipment.
+            CardData card{catalog.names.at(id),to_string(def.cost),"持有 "+to_string(copies)+" 张  /  基础效果",
                           effect,cockpit::cardArt(id)};
+            Skin rewardSkin;
+            rewardSkin.rewardCard=true;
             auto* widget = CardWidget::create(card,[this,id] {
                 selected_ = id;
                 for (std::size_t i=0; i<cards_.size(); ++i)
                     cards_[i]->setSelected(run_->choices()[i] == id);
                 tip_->setString("已选「"+content::catalog().names.at(id)+"」  ·  再次点击其他牌可改选");
                 confirm_->setEnabled(true);
-            });
-            widget->setPosition(at(223.f+257.f*static_cast<float>(cards_.size()),265));
+            },rewardSkin);
+            if (battery) widget->setScale(.86f);
+            widget->setPosition(at(223.f+257.f*static_cast<float>(cards_.size()),battery?290.f:265.f));
             addChild(widget);
             cards_.push_back(widget);
         }
@@ -217,7 +220,9 @@ private:
         string loot;
         for (auto id : run_->rewards()) loot += "「"+content::catalog().names.at(id)+"」";
         text(this,loot.empty() ? "本局未获得卡牌" : "本局获得  "+loot,480,321,18,amber);
-        text(this,"重新护送会保留角色，重置车况、生命和牌组",480,372,15);
+        string kit;
+        for (auto item:run_->seat().equipment) kit+="  "+content::relicLabel(item).name;
+        text(this,"本局遗物"+kit+"     ·     重新护送只保留角色和初始遗物",480,372,17,mint);
         button(this,"返回主菜单",350,425,210,home,false);
         button(this,"重新护送",610,425,210,[this] {
             if (run_->restart(revision_)) showStep(run_);
@@ -238,11 +243,11 @@ void showStep(const Journey& run) {
         if (scene) {
             auto* progress = Node::create();
             scene->addChild(progress,10);
-            panel(progress,130,30,232,42);
+            panel(progress,184,25,184,41);
             const auto& player = run->seat().progress;
             const auto count = player ? player->deck.size() : run->character().deck.size();
-            text(progress,"护送  "+to_string(run->battleIndex()+1)+" / "+to_string(Run::chapter.size())+
-                 "    ·    牌组 "+to_string(count)+" 张",130,30,16);
+            text(progress,"护送 "+to_string(run->battleIndex()+1)+" / "+to_string(Run::chapter.size())+
+                 "  ·  "+to_string(count)+"张",184,25,17);
         } else {
             scene = Scene::create();
             text(scene,"无法开始战斗，请返回主菜单重新选择角色",480,226,21);
@@ -258,6 +263,6 @@ void showStep(const Journey& run) {
 } // namespace
 
 void startEscort(battle::Id roleId) {
-    showStep(std::make_shared<Run>(app::Seat{1,roleId},std::random_device{}()));
+    showStep(std::make_shared<Run>(Run::escort(1,roleId,std::random_device{}())));
 }
 } // namespace adventure

@@ -12,6 +12,17 @@ Run::Run(app::Seat starter, std::uint32_t rewardSeed)
         throw std::invalid_argument("Expected a fresh seat with at least four reward types");
 }
 
+content::Relic Run::startingRelic(battle::Id role) {
+    return content::roleFromId(role) == content::Role::Engineer
+        ? content::Relic::Armor : content::Relic::Amplifier;
+}
+
+Run Run::escort(battle::Id player, battle::Id role, std::uint32_t rewardSeed) {
+    Run run({player, role, {startingRelic(role)}}, rewardSeed);
+    run.escort_ = true;
+    return run;
+}
+
 const content::Character& Run::character() const {
     return content::catalog().characters.at(content::roleFromId(seat_.roleId));
 }
@@ -58,6 +69,7 @@ bool Run::finishBattle(Revision expected, const battle::Result& result) {
     train_.current = result.durability;
     train_.openingShield = 0;
     if (victory && battleIndex() + 1 < chapter.size()) {
+        if (escort_ && battleIndex() == 0) seat_.equipment.push_back(content::Relic::Battery);
         offerCards(false);
     } else {
         outcome_ = result.outcome;
@@ -102,6 +114,7 @@ void Run::depart(Station station) {
 bool Run::restart(Revision expected) {
     if (expected != revision_ || step_ != Step::Summary) return false;
     seat_.progress.reset();
+    if (escort_) seat_.equipment = {startingRelic(seat_.roleId)};
     train_ = {};
     stations_.clear();
     choices_.clear();

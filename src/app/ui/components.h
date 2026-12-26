@@ -13,6 +13,7 @@ struct Skin {
     unsigned ink = 0x201e1b, text = 0xffeac4;
     std::string buttonImage{}, cardFrame{};
     bool compactCard = false;
+    bool rewardCard = false;
 };
 
 using Click = std::function<void()>;

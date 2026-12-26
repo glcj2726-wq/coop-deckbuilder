@@ -1,5 +1,6 @@
 #include "battle_scene.h"
 #include "menu_scene.h"
+#include "app/brass.h"
 #include "app/battle_cockpit.h"
 #include "app/battle_book.h"
 #include "app/battle_effects.h"
@@ -16,7 +17,7 @@ using namespace battle;
 using std::string;
 using std::to_string;
 
-constexpr int pageSize = 10;
+constexpr int pageSize = 8;
 
 using cockpit::roleName;
 using cockpit::actorName;
@@ -53,12 +54,15 @@ string explain(const battle::Event& e, const View& view, const string& enemyName
                (e.target.kind == Kind::System ? "" : "指向"+target);
     case T::Energy: return target+"能量   "+delta;
     case T::Shield:
-        return (e.source.kind == Kind::System ? "回合清盾" :
-                e.after > e.before ? origin+"加盾" : catalyst ? "催化被抵挡" : source+"攻击被抵挡")+"   "+target+"护盾 "+delta;
+        if (e.source.kind==Kind::System) return "回合清盾   "+target+"   "+delta;
+        if (e.after>e.before) return origin+"加盾   "+target+"   "+delta;
+        return target+"抵挡 "+to_string(e.before-e.after)+" 点"+(catalyst?"催化":"攻击")+
+               "   盾 "+delta;
     case T::Health:
         return (e.after > e.before ? origin+"维修" :
-                e.target.kind == Kind::Enemy && !e.card ? "毒伤" : catalyst ? "催化伤害" : source+"攻击")+
-               "   "+target+(e.target.kind == Kind::Train ? "耐久 " : "生命 ")+delta;
+                e.target.kind == Kind::Enemy && !e.card ? "毒伤穿盾" : catalyst ? "催化伤害" : source+"攻击")+
+               "   "+target+(e.target.kind == Kind::Train ? "耐久 " : "生命 ")+
+               (e.after>e.before?"+":"-")+to_string(std::abs(e.after-e.before))+"    剩 "+to_string(e.after);
     case T::Poison:
         if (e.card && e.before>0 && e.after==0)
             return source+"催化清毒   "+target+"毒层 "+delta;
@@ -77,7 +81,7 @@ class BattleScene final : public SessionBattleScene {
         Id id = 0;
         std::unique_ptr<app::BattleSession> session;
         std::optional<Result> result;
-        std::vector<string> history;
+        std::map<std::uint64_t,std::vector<string>> history;
         string feedback;
         int enemyMax = 0;
         std::optional<View> presented;
@@ -94,6 +98,15 @@ class BattleScene final : public SessionBattleScene {
     std::function<void()> returnToRoom_;
     std::function<void(Result)> onFinished_;
     std::optional<Id> selected_;
+    Node* projection_ = nullptr;
+    std::optional<Id> hovered_;
+    struct LogPosition {
+        std::uint64_t round;
+        int page;
+        bool following;
+        bool unread;
+    };
+    std::optional<LogPosition> log_;
     bool reading_ = false;
     Node* overlay_ = nullptr;
     cockpit::Page tab_ = cockpit::Page::Hand;
@@ -197,9 +210,25 @@ class BattleScene final : public SessionBattleScene {
                 }
             }
             if (update.reply.state) endpoint.piles.observe(*state,reply.events);
-            for (const auto& event : reply.events) {
-                const auto line = explain(event, *state, opponent_.name);
-                if (!line.empty()) endpoint.history.push_back(to_string(event.sequence)+"    "+line);
+            auto round=endpoint.presented?endpoint.presented->round:state->round;
+            for (auto it=reply.events.begin();it!=reply.events.end();++it) {
+                const auto& event=*it;
+                if (event.type==EventType::PhaseChanged && event.after==static_cast<int>(Phase::RoundStart))
+                    round=state->round;
+                auto line=explain(event,*state,opponent_.name);
+                if (event.type==EventType::Started) {
+                    const auto first=std::find_if(it,reply.events.end(),[](const battle::Event& e){
+                        return e.type==EventType::Shield && e.target.kind==Kind::Train;
+                    });
+                    const int shield=first==reply.events.end()?state->train.shield:first->before;
+                    if (shield) line+="   初始车盾 "+to_string(shield);
+                }
+                if (event.type==EventType::Shield && event.before>event.after && event.source.kind!=Kind::System) {
+                    auto next=it+1;
+                    if (next==reply.events.end() || next->type!=EventType::Health || !(next->target==event.target))
+                        line+="   实损 0";
+                }
+                if (!line.empty()) endpoint.history[round].push_back(to_string(event.sequence)+"    "+line);
             }
         }
         if (i == active_) {
@@ -208,6 +237,14 @@ class BattleScene final : public SessionBattleScene {
                 dismiss();
                 reading_ = false;
             } else if (overlay_ && reply.state) open(tab_,sheet_);
+            else if (log_ && !reply.events.empty()) {
+                // The tail follows a live peer. Preserve the reader's place in older rounds.
+                if (log_->following) showLog(endpoint.history.rbegin()->first);
+                else {
+                    log_->unread=true;
+                    showLog(log_->round,log_->page);
+                }
+            }
             if (!update.reselect && state)
                 fx_.accept(reply,endpoint.presented ? &*endpoint.presented : nullptr);
             if (!reading_) render(state && endpoint.presented ? &*endpoint.presented : nullptr);
@@ -223,6 +260,9 @@ class BattleScene final : public SessionBattleScene {
     void play(Id instance, std::optional<Actor> target = std::nullopt) {
         selected_.reset();
         active().feedback.clear();
+        const auto& hand=view().hand;
+        for (std::size_t i=0;i<hand.size();++i)
+            if (hand[i].card.instance==instance) fx_.mark(instance,cockpit::slotPoint(i,hand.size(),target.has_value()));
         active().session->play(instance, target);
         render();
     }
@@ -261,7 +301,7 @@ class BattleScene final : public SessionBattleScene {
             [this](const CardView& card) { return card.card.instance == *selected_; });
         const auto local = enemySprite_->getParent()->convertToNodeSpace(point);
         if (item != hand.end() && enemySprite_->getBoundingBox().containsPoint(local) &&
-            std::find(item->choices.begin(), item->choices.end(), view().enemy.actor) != item->choices.end()) {
+            app::acceptsTarget(*item,view().enemy.actor)) {
             play(*selected_, view().enemy.actor);
         } else {
             active().feedback = "请点击"+opponent_.name;
@@ -324,7 +364,24 @@ class BattleScene final : public SessionBattleScene {
         hud_->addChild(b);
     }
 
+    void project(std::optional<Id> instance) {
+        if (!projection_ || reading_) return;
+        hovered_=instance;
+        projection_->removeAllChildren();
+        const auto& v=view();
+        auto it=std::find_if(v.hand.begin(),v.hand.end(),[&](const CardView& item){
+            return instance==item.card.instance;
+        });
+        const auto bounds=enemySprite_->getBoundingBox();
+        const Rect target(enemySprite_->getParent()->convertToWorldSpace(bounds.origin),bounds.size);
+        cockpit::preview(projection_,skin_,v,opponent_,target,it==v.hand.end()?nullptr:&*it,selected_.has_value());
+    }
+
     void render(const View* before = nullptr) {
+        log_.reset();
+        fx_.cover(false);
+        projection_=nullptr;
+        hovered_.reset();
         hud_->removeAllChildren();
         aimFrom_.reset();
         reading_ = false;
@@ -344,16 +401,17 @@ class BattleScene final : public SessionBattleScene {
         }
         setBattleCrew(engineer,researcher);
         cockpit::status(hud_,skin_,v,opponent_,active().enemyMax,before);
-        cockpit::turn(hud_,skin_,v,opponent_);
+        projection_=Node::create();
+        hud_->addChild(projection_,4);
+        project(selected_);
         cockpit::instruments(hud_,skin_,v,before);
         cockpit::logButton(hud_,skin_,[this] {
-            const int count = static_cast<int>(active().history.size());
-            showLog(count,count);
+            showLog(view().round);
         });
         if (local_ && local_->coopDemo)
             button(193,514,78,"换视角",[this]{ active_ = 1-active_; selected_.reset(); fx_.reset(); render(); });
-        if (local_ && local_->demoRelics) text("演示遗物",797,385,12);
-        else if (local_ && local_->coopDemo) text("同机双人",797,385,12);
+        if (local_ && local_->demoRelics) text("演示遗物",178,26,16);
+        else if (local_ && local_->coopDemo) text("同机双人",178,26,16);
 
         if (active().result) {
             showResult();
@@ -363,23 +421,25 @@ class BattleScene final : public SessionBattleScene {
         const auto tab = [this](float x,float y,float w,const string& label,Page target) {
             button(x,y,w,label,[this,target]{ open(target); });
         };
-        tab(193,416,86,"抽牌 "+to_string(v.drawCount),Page::Draw);
-        tab(193,468,86,"弃牌 "+to_string(v.discardCount),Page::Discard);
-        tab(315,30,110,"手牌详情",Page::Hand);
-        tab(626,30,92,"状态",Page::Status);
-        if (host_) tab(70,88,95,"暂停",Page::Pause);
-        else text("联机中",65,85,15);
+        tab(192,394,94,"抽牌 "+to_string(v.drawCount),Page::Draw);
+        tab(192,453,94,"弃牌 "+to_string(v.discardCount),Page::Discard);
+        tab(771,25,137,"战斗手册",Page::Hand);
+        if (host_) tab(48,25,81,"暂停",Page::Pause);
+        else text("联机中",65,25,18);
         const bool enabled = canAct();
         for (std::size_t i=0;i<v.hand.size();++i) {
             const auto& item = v.hand[i];
             const auto id = item.card.instance;
-            const auto slot = static_cast<float>(i)-(static_cast<float>(v.hand.size())-1)*0.5f;
             const bool selected = selected_ == id;
-            const float top = 444.f + std::abs(slot)*4.f - (selected ? 9.f : 0.f);
-            const Vec2 position(485.f+slot*113.f,540.f-top);
+            const Vec2 position=cockpit::slotPoint(i,v.hand.size(),selected);
             auto* card=cockpit::handCard(hud_,skin_,describe(item,v),position,
-                                        slot*6.2f,enabled,selected,[this,id]{ choose(id); });
-            if (selected) aimFrom_=position+Vec2(0,52);
+                                        0,enabled,selected,[this,id]{ choose(id); });
+            card->setHoverHandler([this,id](bool on,Vec2){
+                if (!canAct() || selected_) return;
+                if (on && hovered_!=id) project(id);
+                if (!on && hovered_==id) project({});
+            });
+            if (selected) aimFrom_=position+Vec2(0,79);
             const bool fresh=before && std::none_of(before->hand.begin(),before->hand.end(),
                 [id](const CardView& old){ return old.card.instance==id; });
             if (fresh) {
@@ -404,6 +464,7 @@ class BattleScene final : public SessionBattleScene {
     }
 
     void showResult() {
+        brassui::plate(hud_,{474,93},{551,162},true);
         const auto& result = *active().result;
         const auto& v = view();
         text(result.outcome == Outcome::Victory ? "胜利 · 击退"+opponent_.name :
@@ -442,25 +503,47 @@ class BattleScene final : public SessionBattleScene {
         finish(std::move(result));
     }
 
-    // Page backwards from the latest entry. Only the oldest page may be short.
-    void showLog(int last, int count) {
-        reading_ = true;
+    void showLog(std::uint64_t round,int page=-1) {
+        const auto& history=active().history;
+        if (history.empty()) return;
+        auto it=history.find(round);
+        if (it==history.end()) it=std::prev(history.end());
+        round=it->first;
+        reading_=true;
+        fx_.cover(true);
+        projection_=nullptr;
         hud_->removeAllChildren();
-        const auto& history = active().history;
-        const int first = (std::max)(0,last-pageSize);
-        plaque(165,38,630,464);
-        text("战斗日志    "+to_string(last ? first+1 : 0)+"–"+to_string(last)+" / "+to_string(count)+
-             (local_ ? "     种子 "+to_string(local_->seed) : ""),480,78,20);
-        for (int i=first;i<last;++i) {
-            auto* row = Label::createWithSystemFont(history[i],skin_.font,17);
-            row->setAnchorPoint({0,0.5f});
-            row->setPosition(209,414.f-31*(i-first));
-            row->setColor({255,232,191});
+        hud_->addChild(LayerColor::create({5,14,17,189},960,540));
+        const auto& entries=it->second;
+        const int count=static_cast<int>(entries.size());
+        const int pages=(count+pageSize-1)/pageSize;
+        if (page<0) page=pages-1;
+        const bool latest=round==history.rbegin()->first && page+1==pages;
+        log_=LogPosition{round,page,latest,!latest && log_ && log_->unread};
+        const int first=page*pageSize;
+        brassui::plate(hud_,{480,265},{805,455},true);
+        text("战斗日志    /    第 "+to_string(round)+" 回合",480,76,25);
+        if (it!=history.begin()) button(201,76,140,"上一回合",[this,round]{ showLog(round-1); });
+        if (std::next(it)!=history.end()) button(759,76,140,"下一回合",[this,round]{ showLog(round+1,0); });
+        for (int i=first;i<(std::min)(first+pageSize,count);++i) {
+            const float y=407.f-37*(i-first);
+            auto* row=Label::createWithSystemFont(entries[i],skin_.font,20);
+            row->enableBold();
+            row->setAnchorPoint({0,.5f});
+            const float fit=(std::min)(1.f,698/row->getContentSize().width);
+            row->setScale(fit);
+            const float half=row->getContentSize().height*fit*.5f;
+            row->setPosition(134,std::round(y-half)+half);
+            row->setColor(i%2?Color3B(255,230,183):Color3B(158,230,223));
             hud_->addChild(row);
         }
-        if (first>0) button(302,458,145,"较早记录",[this,first,count]{ showLog(first,count); });
+        text("本回合  "+to_string(page+1)+" / "+to_string(pages)+
+             (local_?"   ·   种子 "+to_string(local_->seed):""),480,420,16);
+        if (!latest) button(741,410,183,log_->unread?"有新记录 · 跳转":"最新记录",
+                            [this]{showLog(view().round);});
+        if (page>0) button(262,458,140,"上一页",[this,round,page]{ showLog(round,page-1); });
         button(480,458,145,"返回",[this]{ render(); });
-        if (last<count) button(658,458,145,"较新记录",[this,last,count]{ showLog((std::min)(count,last+pageSize),count); });
+        if (page+1<pages) button(698,458,140,"下一页",[this,round,page]{ showLog(round,page+1); });
     }
 
     explicit BattleScene(const EnemyArt& opponent) : opponent_(opponent) {}

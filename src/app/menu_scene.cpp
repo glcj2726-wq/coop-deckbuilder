@@ -1,4 +1,6 @@
 #include "menu_scene.h"
+#include "app/brass.h"
+#include "adventure/run.h"
 #include "battle_scene.h"
 #include "battle_cockpit.h"
 #include "battle_inspection.h"
@@ -146,61 +148,66 @@ private:
         auto* relics = GameButton::create({165,43},"遗物体验",[this]{ trial(); });
         relics->setPosition(at(838,46));
         addChild(relics);
-        portrait(1,271,"engineer","车盾攒零件 · 满 3 修 4");
-        portrait(2,687,"researcher",app::researcherHasCatalyst() ? "专属牌 · 毒素催化" : "先施毒 · 敌动前毒伤");
-        imageButton(this,"go",480,485,456,81,[this] { adventure::startEscort(chosen_); });
+        portrait(1,273,"engineer");
+        portrait(2,687,"researcher");
+        imageButton(this,"go",480,491,456,81,[this] { adventure::startEscort(chosen_); });
     }
 
-    void portrait(battle::Id id, float x, const string& file, const string& style) {
-        const auto& member = content::catalog().characters.at(content::roleFromId(id));
-        const bool selected = chosen_ == id;
-        auto* card = MenuControl::add(this,x,268,400,328,[this,id] {
-            if (chosen_ == id) return;
-            chosen_ = id;
-            selectCrew();
+    void portrait(battle::Id id, float x, const string& file) {
+        const auto& member=content::catalog().characters.at(content::roleFromId(id));
+        const bool selected=chosen_==id, engineer=id==1;
+        auto* card=MenuControl::add(this,x,268,394,362,[this,id] {
+            if (chosen_!=id) { chosen_=id; selectCrew(); }
         });
-        // Use the same coordinate system as the page for the framed artwork.
-        auto* face = Node::create();
-        face->setPosition(Vec2(200,164)-at(x,268));
+        auto* face=Node::create();
+        face->setPosition(Vec2(197,181)-at(x,268));
         card->addChild(face);
-        auto* base = DrawNode::create();
-        face->addChild(base);
-        plate(base,x-204,102,408,336,20,{.027f,.012f,.006f,.92f});
-        plate(base,x-198,106,396,323,16,steel);
-        art(face,file,at(x,230),390,239);
-        auto* rim = DrawNode::create();
+        if (selected) {
+            auto* glow=DrawNode::create();
+            face->addChild(glow);
+            trim(glow,x-198,86,396,364,11,6,{1,.43f,.04f,.64f});
+        }
+        brassui::plate(face,at(x,268),{396,364},selected);
+        auto* texture=Director::getInstance()->getTextureCache()->addImage("train/menu/"+file+".png");
+        if (texture) {
+            const float w=texture->getContentSize().width;
+            auto* hero=Sprite::createWithTexture(texture,{0,0,w,w*139/372});
+            hero->setPosition(at(x,164));
+            hero->setScale(372/w);
+            face->addChild(hero);
+        }
+        auto* rim=DrawNode::create();
         face->addChild(rim);
-        const Color4F copper{.72f,.41f,.16f,1};
-        const Color4F bright{1,.86f,.47f,1};
-        if (selected) {
-            for (float radius : {9.f,6.f,4.f})
-                trim(rim,x-199,105,398,326,18,radius,{1,.32f,.015f,.23f});
+        rim->drawSegment(at(x-188,234),at(x+188,234),1,gold);
+        if (selected) art(face,"check",at(x+153,119),71,52);
+        else {
+            const Vec2 corner[]={at(x+111,94),at(x+186,151),at(x+186,94)};
+            rim->drawSolidPoly(corner,3,{.13f,.085f,.03f,1});
+            rim->drawPoly(corner,3,true,gold);
+            rim->drawDot(at(x+169,108),4,gold);
         }
-        trim(rim,x-199,105,398,326,18,3.6f,selected ? Color4F(1,.32f,.01f,1) : copper);
-        trim(rim,x-199,105,398,326,18,1.6f,selected ? bright : gold);
-        trim(rim,x-195,109,390,318,15,.9f,selected ? gold : copper);
-        rim->drawSegment(at(x-194,359),at(x-184,349),1,gold);
-        rim->drawSegment(at(x-184,349),at(x+184,349),1,gold);
-        rim->drawSegment(at(x+184,349),at(x+194,359),1,gold);
-        // The original tick was cut out of the engineer portrait. Both slots share one badge.
-        if (selected) {
-            art(face,"check",at(x+163,132),71,52);
-        } else {
-            const Vec2 corner[] = {at(x+123,110),at(x+160,142),at(x+185,148),
-                                   at(x+194,158),at(x+194,124),at(x+180,110)};
-            rim->drawSolidPoly(corner,6,{.18f,.083f,.028f,1});
-            rim->drawPoly(corner,6,true,gold);
-            rim->drawDot(at(x+174,126),5,Color4F::BLACK);
-            rim->drawDot(at(x+174,126),3.6f,copper);
-            rim->drawSegment(at(x+172,127),at(x+176,125),.7f,gold);
+        caption(face,member.name,x-121,255,26);
+        art(face,"heart",at(x-47,255),22,21);
+        caption(face,to_string(member.health),x-17,255,21);
+        const Color3B accent=engineer ? Color3B(96,232,233) : Color3B(198,237,98);
+        caption(face,engineer ? "护车维修" : "施毒催化",x+100,255,22,accent);
+        caption(face,engineer ? "每打出一张护车牌，得 1 个零件" : "敌人行动前，毒伤穿盾，随后减 1 层",
+                x,286,18,ivory);
+        caption(face,engineer ? "集满 3 个自动消耗，修复 4 点耐久" : "毒素催化清空毒层，每层 2 伤，可抵挡",
+                x,309,18,ivory);
+        brassui::plate(face,at(x,362),{356,67});
+        auto relic=adventure::Run::startingRelic(id);
+        auto* icon=Sprite::create(engineer?"train/cockpit/armor.png":"train/cockpit/amplifier.png");
+        if (icon) {
+            icon->setPosition(at(x-136,362));
+            icon->setScale(45/icon->getContentSize().height);
+            face->addChild(icon);
         }
-        caption(face,member.name,x-165,371,29,parchment,true);
-        rim->drawSegment(at(x-55,362),at(x-55,383),.65f,gold);
-        art(face,"heart",at(x-33,372),22,21);
-        caption(face,to_string(member.health),x-6,371,22);
-        rim->drawSegment(at(x-176,392),at(x+5,392),.65f,gold);
-        caption(face,style,x-165,407,18,parchment,true);
-        imageButton(face,"book",x+106,389,154,42,[this,id]{ deck(id); });
+        caption(face,"初始遗物   "+cockpit::relicName(static_cast<battle::Id>(relic)),x+20,350,19,brass);
+        caption(face,engineer ? "每场开战时，车盾 +6" : "每张施毒牌额外施毒 1 层",x+20,375,17,accent);
+        auto* book=GameButton::create({228,40},"查看初始牌组",[this,id]{ deck(id); });
+        book->setPosition(at(x,419));
+        face->addChild(book);
     }
 
     void deck(battle::Id role, int pageIndex = 0) {
@@ -256,7 +263,7 @@ private:
         page("depot",[this]{ selectCrew(); });
         plaque(this,127,73,706,400);
         caption(this,"遗物体验  /  单场",480,118,27);
-        caption(this,"可在战斗中点「状态」查看遗物触发条件。体验装备仅此一场。",480,163,17,ivory);
+        caption(this,"可在战斗中点「战斗手册」查看遗物触发条件。体验装备仅此一场。",480,163,17,ivory);
         for (int id : {1,2}) {
             const float x = id==1 ? 313.f : 647.f;
             const auto role = content::roleLabel(content::roleFromId(id));
@@ -307,11 +314,11 @@ private:
             caption(this,heading,207,top,20,brass);
             caption(this,detail,282,top,17,ivory,true);
         };
-        row(179,"单人护送","连胜三战到站。前两战获胜后各选一张牌，再选维修或补给。");
+        row(179,"单人护送","连胜三战到站。前两战选牌进站，首胜自动装备应急电池。");
         row(232,"敌人预告","先看敌人要攻击谁、打多少，再决定给自己或列车加盾。");
         row(285,"出牌","选中攻击牌后点敌人出牌，点原牌取消。防御牌直接生效。");
         row(338,"结束回合","打完想出的牌，点击右侧拉杆。下回合恢复能量并抽牌。");
-        row(391,"战斗记录","点击右下方的「日志」，查看伤害、护盾和中毒记录。");
+        row(391,"战斗记录","点右上角「日志」按回合回看。手册中可查护盾与遗物。");
         caption(this,"列车损毁或任一成员倒下即失败。双人演示在双方结束回合后结算。",480,439,15);
     }
 };

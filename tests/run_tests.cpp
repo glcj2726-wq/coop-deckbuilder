@@ -1,4 +1,5 @@
 #include "adventure/run.h"
+#include "app/battle_inspection.h"
 #include "content_policy.h"
 #include <algorithm>
 #include <iostream>
@@ -213,8 +214,14 @@ struct Fight {
         const auto card = std::find_if(hand.begin(), hand.end(),
             [id](const auto& c){return c.card.definition == id;});
         CHECK(card != hand.end());
+        const auto forecast=app::forecast(view(),&*card);
+        CHECK(forecast.valid);
         action(app::Play{card->card.instance, card->choices.empty() ?
             std::nullopt : std::optional<battle::Actor>(card->choices.front())});
+        CHECK(forecast.self.shield==view().player.shield && forecast.parts==view().parts);
+        CHECK(forecast.train.shield==view().train.shield && forecast.train.health==view().train.health);
+        CHECK(forecast.enemy.health==view().enemy.health && forecast.enemy.shield==view().enemy.shield);
+        CHECK(forecast.enemy.poison==view().enemy.poison);
     }
 };
 
@@ -309,10 +316,13 @@ void fragileTrain() {
 // The engineer script needs two gas cards from ordinary victories. Locate
 // legal offers before playing, without probing any battle, hand or outcome.
 // Supply picks are extra cards and never part of the scripted prefix.
-Run fixedRun(Id role, Station first) {
-    if (role == 2) return Run({player, role}, 1);
+Run fixedRun(Id role, Station first, bool escort) {
+    const auto create=[&](unsigned seed){
+        return escort ? Run::escort(player,role,seed) : Run({player,role},seed);
+    };
+    if (role == 2) return create(1);
     for (unsigned seed = 0; seed < 128; ++seed) {
-        Run initial({player, role}, seed);
+        auto initial=create(seed);
         auto offers = initial;
         CHECK(offers.finishBattle(offers.revision(), win(8)));
         if (!offers.pick(offers.revision(), 5)) continue;
@@ -362,7 +372,10 @@ void playOrdered(Fight& fight, Id role, std::size_t stage) {
         fight.play(2); fight.play(5); fight.action();
         fight.play(7); fight.action();
     } else {
-        fight.play(5); fight.play(5); fight.play(stage == 1 ? 1 : 5); fight.action();
+        fight.play(5); fight.play(5);
+        // With the amplifier, omit the extra shot so the target survives to detonation.
+        if (stage!=1 || fight.view().relicIds.empty()) fight.play(stage==1?1:5);
+        fight.action();
         if (stage == 1) { fight.play(2); fight.action(); }
         else fight.play(7);
         const auto before = fight.view().enemy;
@@ -370,7 +383,7 @@ void playOrdered(Fight& fight, Id role, std::size_t stage) {
         fight.play(content::catalystId);
         CHECK(fight.view().enemy.poison == 0);
         CHECK(fight.view().enemy.health == (std::max)(0, before.health - 2 * before.poison));
-        if (stage == 2) { fight.action(); fight.play(2); }
+        if (stage == 2 && !fight.last.reply.result) { fight.action(); fight.play(2); }
     }
     CHECK(fight.last.reply.result && fight.last.reply.result->outcome == Outcome::Victory);
 }
@@ -393,11 +406,90 @@ void playShuffled(Fight& fight) {
     }
 }
 
-void chapter(bool shuffled) {
+void preview() {
+    for (Id role:{1u,2u}) {
+        auto run=Run::escort(player,role,2);
+        CHECK(run.finishBattle(run.revision(),win(8)));
+        chooseReward(run);
+        CHECK(run.visit(run.revision(),Station::Repair));
+        Fight next(run);
+        CHECK(next.view().train.shield==(role==1?16:10));
+        const auto threat=app::forecast(next.view());
+        CHECK(!threat.loss && threat.absorbed==10 && !threat.cancelled);
+        next.action();
+        CHECK(next.view().train.shield==3 && next.view().train.health==12);
+        CHECK(next.view().pendingTrainShield==0);
+    }
+    auto run=Run::escort(player,1,1);
+    Fight f(run,{3,4,6,2, 4,1,1,3, 5,4});
+    const auto v=f.view();
+    auto shoot=v.hand[2];
+    auto alternate=v.enemy;
+    ++alternate.actor.id;
+    CHECK(!app::forecast(v,&shoot,&alternate).valid);
+    shoot.choices.push_back(alternate.actor);
+    alternate.shield=30;
+    const auto blocked=app::forecast(v,&shoot,&alternate);
+    CHECK(blocked.valid && blocked.shieldHit>0 && !blocked.dealt);
+    CHECK(blocked.train.shield>v.train.shield);
+    CHECK(app::forecast(v,&shoot).dealt>0 && app::forecast(v).loss==4);
+    CHECK(!app::acceptsTarget(shoot,v.train.actor));
+    auto poisoned=v;
+    poisoned.enemy.poison=poisoned.enemy.health;
+    CHECK(app::forecast(poisoned).cancelled && !app::forecast(poisoned).loss);
+    f.play(3);
+    CHECK(f.view().player.shield==5 && app::forecast(f.view()).loss==4);
+    f.play(4);
+    CHECK(f.view().train.shield==12 && app::forecast(f.view()).loss==0);
+    f.action();
+    CHECK(!f.view().train.shield && !f.view().player.shield);
+    f.play(4);
+    CHECK(f.view().parts==2);
+    f.action();
+    CHECK(f.view().train.health==12);
+
+    // Build legal full decks at each stop. Exercise the cap at 10/12 and 12/12.
+    for (int left:{6,8}) {
+        auto damaged=Run::escort(player,1,9);
+        CHECK(damaged.finishBattle(damaged.revision(),win(left)));
+        chooseReward(damaged);
+        CHECK(damaged.visit(damaged.revision(),Station::Repair));
+        auto order=damaged.seat().progress->deck;
+        std::stable_partition(order.begin(),order.end(),[](Id id){return id==4;});
+        Fight service(damaged,order);
+        service.play(4);
+        service.play(4);
+        CHECK(service.view().parts==2);
+        const auto cap=app::forecast(service.view(),&service.view().hand.front());
+        CHECK(cap.valid && cap.repair==8-left && cap.train.health==12);
+        service.play(4);
+        CHECK(service.view().train.health==12 && service.view().parts==0);
+    }
+
+    auto boss=Run::escort(player,2,7);
+    for (int i=0;i<2;++i) {
+        CHECK(boss.finishBattle(boss.revision(),win(8)));
+        chooseReward(boss);
+        CHECK(boss.visit(boss.revision(),Station::Repair));
+    }
+    auto order=std::vector<Id>{8,5,5,3,7,5,1,2,3,4};
+    for (auto id:boss.rewards()) order.push_back(id);
+    Fight toxin(boss,order);
+    CHECK(!app::forecast(toxin.view(),&toxin.view().hand.front()).valid);
+    toxin.play(5);
+    const auto burst=app::forecast(toxin.view(),&toxin.view().hand.front());
+    CHECK(burst.valid && burst.dealt==4 && burst.shieldHit==6 && !burst.enemy.poison);
+    toxin.play(8);
+    CHECK(toxin.view().enemy.health==46 && !toxin.view().enemy.shield);
+}
+
+void chapter(bool shuffled,bool escort=false) {
     for (Id role : {1u, 2u}) {
         for (auto first : {Station::Repair, Station::Supply}) {
             for (auto second : {Station::Repair, Station::Supply}) {
-                auto run = shuffled ? Run({player, role}, 1) : fixedRun(role, first);
+                auto run = shuffled ? (escort?Run::escort(player,role,1):Run({player,role},1))
+                                    : fixedRun(role,first,escort);
+                const auto relic=role==1?Relic::Armor:Relic::Amplifier;
                 const Station route[] = {first, second};
                 for (std::size_t index = 0; index < 3; ++index) {
                     CHECK(run.battleIndex() == index && run.step() == Step::Battle);
@@ -405,7 +497,12 @@ void chapter(bool shuffled) {
                     const auto& start = fight.view();
                     CHECK(start.enemy.health == (index == 0 ? 28 : index == 1 ? 36 : 50));
                     CHECK(start.enemy.shield == (index == 2 ? 6 : 0));
-                    CHECK(start.train.shield == (index == 0 ? 0 : 10));
+                    CHECK(start.train.shield == (index == 0 ? 0 : 10)+(escort && role==1?6:0));
+                    if (escort) {
+                        std::vector<Id> expected{static_cast<Id>(relic)};
+                        if (index) expected.push_back(static_cast<Id>(Relic::Battery));
+                        CHECK(start.relicIds==expected);
+                    }
                     CHECK(start.train.health == run.train().current);
                     CHECK(start.hand.size() + start.drawCount == 10 + run.rewards().size());
                     CHECK(start.player.health == (index ? run.seat().progress->health : 14));
@@ -419,6 +516,7 @@ void chapter(bool shuffled) {
                               << " rounds=" << fight.view().round << '\n';
                     const auto ticket = run.revision();
                     CHECK(run.finishBattle(ticket, result) && !run.finishBattle(ticket, result));
+                    if (escort) CHECK(run.seat().equipment.size()==(index || result.outcome==Outcome::Victory?2u:1u));
                     CHECK(run.seat().progress->health == result.healthByPlayer.at(player));
                     if (result.outcome != Outcome::Victory) {
                         CHECK(shuffled && run.step() == Step::Summary && run.outcome() == result.outcome);
@@ -445,6 +543,7 @@ void chapter(bool shuffled) {
                 }
                 CHECK(run.restart(run.revision()));
                 CHECK(!run.seat().progress && run.rewards().empty() && run.battleIndex() == 0);
+                if (escort) CHECK(run.seat().equipment==std::vector<Relic>{relic});
             }
         }
     }
@@ -459,6 +558,8 @@ int main(int argc, char** argv) {
         else if (test == "restart") restart();
         else if (test == "real_battles") realBattles();
         else if (test == "first_aid") firstAid();
+        else if (test == "escort") { chapter(false,true); chapter(true,true); }
+        else if (test == "preview") preview();
         else if (test == "chapter") chapter(false);
         else if (test == "shuffled_chapter") chapter(true);
         else if (test == "fragile_train") fragileTrain();
