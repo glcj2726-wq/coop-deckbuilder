@@ -7,7 +7,7 @@
 | 目的 | 现有入口 | 调用方需要注意 |
 | --- | --- | --- |
 | 新建角色与牌库 | [`catalog()`](../src/content/catalog.h) 的 `starter(role, playerId)` 和 `definitions` | `starter` 返回初始单位和牌组。玩家 ID、稳定角色 ID、牌种 ID、牌实例 ID 各有用途，不能互换。 |
-| 选敌人 | [`adventure::configureRaider(setup, enemyId)`](../src/adventure/raider_behavior.h) 或 `Setup.intents` | `configureRaider` 设置 28 生命的掠夺者，清空固定意图并注入动态策略，保留玩家、列车和种子。`IntentContext.players` 按配置顺序提供所有玩家，旧字段 `player` 是首位玩家副本。 |
+| 选敌人 | [`adventure::configureEnemy(setup, type, enemyId)`](../src/adventure/enemy.h) 或 `Setup.intents` | 按种类设置敌人和选招策略，清空固定意图。掠夺者沿用 [`configureRaider`](../src/adventure/raider_behavior.h)。`IntentContext.players` 按配置顺序提供所有玩家，旧字段 `player` 是首位玩家副本。 |
 | 打一场 | [`Battle`](../src/core/battle.h) 的 `start / view / play / endTurn` | 全部玩家结束后推进敌方阶段。用 `replyFor` 读取另一人的同版本结果。 |
 | 运行战斗界面 | [`createBattleScene(options)` / `createSessionBattleScene(...)`](../src/app/battle_scene.h) | 单人和同机双人演示使用本地房主会话。正式房间可提供自己的发送和返回回调，由界面消费个人结果。 |
 | 复用界面组件 | 链接 `shared_ui`，使用 [`railui`](../src/app/ui/components.h) | [组件样例](../src/app/ui/README.md)演示布局、点击回调和换图。页面传入显示数据，组件不结算战斗。 |
@@ -73,7 +73,9 @@ auto reply = fight.start(setup);
 
 ## 已实现 · 手牌预览与出牌事件
 
-`Battle::view` 和成功操作的 `Reply.state` 都按结算顺序提供 `CardView.effects`。每项 `Effect` 包含类型 `type`、目标语义 `recipient` 和当前数值 `amount`。快照按值返回，修改本地副本不会改变战斗。预览给出护盾抵扣前的伤害，终局还会截断后续效果。实际变化看事件和新快照。
+`Battle::view` 和成功操作的 `Reply.state` 按结算顺序提供 `CardView.effects`。每项 `Effect` 包含类型 `type`、目标语义 `recipient` 和当前数值 `amount`。伤害数值尚未扣除目标的护盾。
+
+[手牌预览](../src/app/battle_inspection.cpp)中，`app::inspect` 根据当前角色和装备生成牌面说明。`app::forecast` 在快照副本上推算打出一张牌后的抵挡、实损和毒层，再假设本回合无人继续出牌，估算敌方行动是否取消及预计伤害。防御只增加自己的盾，加固车厢只增加列车的盾。预测值不发给房主，实际结算以回执事件和新快照为准。
 
 - `SelectedEnemy` 要求从 `choices` 选一个敌人。`Self` 和 `Train` 自动指向出牌者和共享列车。只有自动效果时调用 `play(action, instance)`，省略目标。
 - `play` 校验通过后，首个事件是唯一一次 `PlayAccepted`，随后才扣费、移牌并结算。`source` 是出牌者，`card` 含牌种和实例 ID，`target` 是手选目标，未手选时为 `Actor{}`（`System, 0`）。自动效果的实际目标见对应效果事件。
@@ -87,7 +89,7 @@ auto reply = fight.start(setup);
 
 ### 毒素催化
 
-[核心接口](../src/core/battle.h)已支持主动催化。正式牌和[内容适配器](../src/content/battle_adapter.cpp)的接入见 [#7](https://github.com/glcj2726-wq/coop-deckbuilder/issues/7#issuecomment-8056490628)。[核心测试](../tests/battle_tests.cpp)使用临时牌和能力替身。
+[#38](https://github.com/glcj2726-wq/coop-deckbuilder/pull/38) 已通过[内容适配器](../src/content/battle_adapter.cpp)将研究员的毒素催化接入[战斗核心](../src/core/battle.h)。[内容联调测试](../tests/content_battle_tests.cpp)中，`content.integration.catalyst` 检查零毒拒绝和清毒伤害，`content.integration.catalyst_coop` 检查共享毒层、角色限制和护盾抵扣。
 
 - 催化牌只能有一个效果，类型为 `EffectType::Detonate`，目标为 `Recipient::SelectedEnemy`。在当前出牌者的 `PlayerAbility::catalyst(const Unit&)` 中调用 `Loadout::catalyst(enemy)`。保留空结果，合法请求映射为 `AbilityChange::Detonate`，目标不变，遗物来源留空。不能通过被动 `onEvent` 触发。
 - 牌定义和请求的 `amount` 都填每层伤害，两者须一致。`CardView.effects` 和 `playedEffects` 给出清毒前计算的总伤害，展示时不再乘毒层。每层 2 点时，6 层毒、4 点盾会清空毒和盾，再扣 8 点生命。
@@ -123,6 +125,8 @@ auto reply = fight.start(setup);
 
 ## 已实现 · 单人冒险调用一场战斗
 
+[主菜单](../src/app/menu_scene.cpp)调用 `adventure::startEscort(roleId)`，由 [`Run::escort`](../src/adventure/run.cpp) 给工程师装备废旧装甲，给研究员装备毒液增幅器。首战获胜时，`Run::finishBattle` 在提供选牌奖励前自动装备应急电池。`Run::restart` 只保留该角色的初始遗物。直接调用 `Run(app::Seat, rewardSeed)` 时沿用传入的装备，不自动发放遗物。局域网房间独立开战，不继承护送进度。
+
 调用 [`createAdventureBattleScene(seat, train, seed, onFinished, enemyType)`](../src/app/battle_scene.h)。配置非法或回调为空会返回 `nullptr`，调用方应先判空再切换场景。普通战获胜显示「继续冒险」，首领战获胜显示「查看结算」，战败显示「结束冒险」。玩家点击后，游戏主线程按值回传一次 `battle::Result`。冒险模块据此决定发奖、进入下一战或结束本局。
 
 每场只有一个敌人。`createAdventureBattleScene` 和 `BattleHost::start(localId, seats, seed, train, enemyType)` 的末参都可省略，默认 `adventure::EnemyType::Raider`。指定 `TrackBreaker`（破轨手）或 `ArmoredCommander`（装甲指挥官）时，战斗场景按类型选择显示，单位编号仍用于出牌目标。房间沿用默认掠夺者，协议未增加种类字段。
@@ -132,14 +136,15 @@ auto reply = fight.start(setup);
 - [`app::Seat`](../src/app/battle_session.h) 的 `progress` 传剩余生命和完整牌组，遗物放在 `equipment`。牌组由冒险模块保存，不从战斗结束时的手牌重建。
 - `app::TrainCondition{8, 12, 10}` 表示耐久 8、上限 12、本战开局护盾 10。第三项默认为 0，不能为负。开局盾先于遗物生效，叠加废旧装甲后为 16，剩余旧盾在下回合清除。
 - [`session.adventure_entry`](../tests/session_tests.cpp) 验证跨战传参。主菜单的[三战护送](../src/adventure/adventure_scene.cpp)依次对战掠夺者、破轨手和装甲指挥官。通过 `session.enemy_selection` 可复验敌人编号、三种开局和非法类型拒绝。
+- [`adventure.flow_escort`](../tests/run_tests.cpp) 用两名角色、四种路线组合分别复验固定牌序和实际洗牌。`Run` 同时检查当前步骤和 `revision`，重复提交已处理的战果或选牌不会重复发奖。
 
-## 后续交接约定
+## 跨模块交接约定
 
-以下描述跨模块的目标行为。当前 `Battle` 不管理跨战进度。
+`Battle` 只结算本场。下一场开局时，冒险流程通过 `app::Seat` 和 `app::TrainCondition` 传入跨战进度。
 
 ### 谁保存什么
 
-- **冒险流程**保存跨战斗的车况、角色、牌组、遗物和进度。前两战获胜后各选一张奖励牌，再选维修或补给。第二站另有急救，击败首领后到站。
+- **冒险流程**保存角色生命、列车耐久、完整牌组、装备和路线。前两战胜利后各从三张牌中选一张。维修站最多恢复 4 点耐久，补给站再选一张牌，候选中排除刚拿到的牌种。每次离站给下一战 10 点开局车盾，第二次离站还恢复最多 6 点角色生命。击败首领或任一战失败后进入结算。
 - **战斗核心**保存本场玩家、列车、敌人、牌堆、能量、状态和阶段。每个玩家有独立 ID、手牌、牌堆和能量。列车是共享目标。
 - **内容模块**提供角色、卡牌和遗物定义。卡牌定义 ID 表示牌种，实例 ID 区分同名的两张牌。出牌用实例 ID，界面排序变化不影响选牌。
 - **冒险负责人**负责敌人配置和意图决策。当前意图只有目标和伤害，战况变化可影响下一回合选招。若以后允许改变已预告的行动，需要明确的更新或取消事件。
@@ -166,7 +171,7 @@ auto reply = fight.start(setup);
 
 ### 双人战斗与联机
 
-以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。房间模拟可按 [#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16) 独立验收。应用层提供无 Cocos 的会话。[图形房间和 TCP](NETWORK.md) 已在本机双进程跑通，双机联调待完成。
+以 [#15 A1～A5](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7888092263) 和 [#13 玩法](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13#issuecomment-7888093116) 为准。应用层提供无 Cocos 的会话。[#16](https://github.com/glcj2726-wq/coop-deckbuilder/issues/16#issuecomment-8090612419) 记录房间和模拟战斗验收。[#15 双机实测](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-8090612393) 记录两台电脑通过局域网完成一局并回房重开。该测试早于 [v1.0.0](https://github.com/glcj2726-wq/coop-deckbuilder/releases/tag/v1.0.0)，正式包的 [TCP 联调](NETWORK.md) 记录限于同机双进程。
 
 - **选角编号**　按 [#15 选角约定](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-7889286981)，房间用 0 表示未选，1 表示工程师，2 表示研究员。显式映射到 `content::Role`，不要直接强转。两人角色不同，组装时工程师在前、研究员在后，各自保留原玩家 ID。显示信息用 `roleLabel` 查询。
 - **房间与开战**　联机模块交给应用两组玩家 ID、角色 ID 和本机身份。房主应用生成新战斗编号并组装配置，开局失败留在房间。双方收到各自的首份视图后进入战斗。
@@ -197,16 +202,16 @@ auto error = game.start(11, {{11, 2}, engineer}, 2026, {10, 12});
 
 [战斗场景](../src/app/battle_scene.cpp)按 `View.players` 中的 `roleId` 显示车上人物，切换视角不改变站位。场景已有 `BattleSession`，发送回调应原样转发它生成的 `Request`，保留场次、请求号和预期版本。若再次调用 `play` 或 `endTurn` 生成请求，重开后回执可能无法匹配。动效由本端根据回执播放，无需同步动画帧。
 
-## 最少验收例（计划）
+## 跨模块验收用例
 
 | 初始条件与操作 | 预期结果 |
 | --- | --- |
 | 玩家拿着两张同名牌，指定第二张打出 | 只消耗指定实例和对应能量，出牌遗物只响应一次 |
 | 选了队友的牌、能量不足，或对敌人使用列车专用牌 | 分别拒绝并说明原因。手牌、能量、车况不变，无遗物触发 |
-| 首战后列车剩 8/12，战后选牌后为 11 张，从此状态分别测试两站 | 按 #30 试玩参数，维修站后为 12/12、11 张，补给站后为 8/12、12 张。新牌不保证起手抽到 |
+| 单人护送首胜后列车剩 8/12，选牌后共 11 张，从此状态分别测试两站 | 已装备应急电池。维修后为 12/12、11 张，补给后为 8/12、12 张。两条路线均获得 10 点开局车盾，工程师另有废旧装甲的 6 点。新牌不保证起手抽到 |
 | 同一客户端重发已处理的请求，或玩家冒用队友 ID | 重发不重复扣费，冒用被拒绝。双方看到相同的列车状态和战斗结果 |
-| 第二战获胜后选牌、进站，再击败首领。另一次途中失败，分别重开 | 未补给时首领战有 12 张牌，每次补给多 1 张。胜败均能结算，重开后恢复初始生命、车况和牌组，清除上局事件 |
+| 第二战获胜后选牌、进站，再击败首领。另一次途中失败，分别重开 | 未补给时首领战有 12 张牌，每次补给多 1 张。胜败均能结算，重开后恢复初始生命、车况、牌组和角色初始遗物，清除上局事件 |
 
-## 尚待确认
+## 终局判定
 
-列车与最后一名敌人同时归零的判定、跨战永久变化的范围及站点补给数值。
+[战斗核心](../src/core/battle.cpp)每结算一项效果就检查胜负，终局后停止处理后续效果。`Battle::replyFor` 依次检查玩家倒下、列车损毁，均未发生时将终局记为胜利。现有单项效果不会同时摧毁列车和敌人。

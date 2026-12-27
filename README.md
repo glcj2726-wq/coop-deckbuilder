@@ -1,8 +1,12 @@
-# 末日列车（暂名）
+# 末日列车
 
 《程序设计范式》选题三 · 联机卡组构筑冒险。玩家用卡牌保护列车，单人完成一章冒险，双人在局域网合作迎敌。
 
 [分工与协作](AGENTS.md) · [现有接口与联调约定](docs/INTERFACES.md) · [架构图和验收清单](docs/ARCHITECTURE.md) · [整体玩法讨论](https://github.com/glcj2726-wq/coop-deckbuilder/issues/13)
+
+## 直接运行 Windows 正式版
+
+在 [v1.0.0 发布页](https://github.com/glcj2726-wq/coop-deckbuilder/releases/tag/v1.0.0) 下载 `LastTrain-Win32-201b08f.zip`，选择「全部解压」，进入 `LastTrain-Win32` 文件夹，双击 `CoopDeckbuilder.exe`。请保留同目录的四个 DLL 和整个 `Resources` 文件夹。GitHub 自动生成的 `Source code` 压缩包只含源码。运行环境见 [PLAY.txt](docs/PLAY.txt)。
 
 ## 当前进度
 
@@ -14,7 +18,7 @@
 
 **直达战斗**  用 `--battle` 直接体验工程师，`--researcher` 体验研究员，`--coop-demo` 启动同机演示。`--seed` 或 `--demo-relics` 也可直接开战，后者为演示配置遗物。单独传 `--large` 仍从主菜单开始。
 
-默认窗口为 960 × 540。三战洗牌种子依次为 2026、2027、2028，奖励单独随机。构建后可运行 `.\build\win32\Release\CoopDeckbuilder.exe --large --seed 42` 使用 1200 × 720 窗口并更换种子。同一构建、相同牌组及顺序下，可用相同种子复现牌序。资源随构建复制到程序旁的 `Resources/train`，请保留[素材署名](assets/train/CREDITS.md)。独立的[展示样例](src/app/ui/README.md)仍可单独运行。
+默认窗口为 960 × 540。三战洗牌种子依次为 2026、2027、2028，奖励单独随机。构建后可运行 `.\build\win32\Release\CoopDeckbuilder.exe --large --seed 42` 以 1200 × 720 窗口直达单场战斗，种子为 42。同一构建、相同牌组及顺序下，可用相同种子复现牌序。资源随构建复制到程序旁的 `Resources/train`，请保留[素材署名](assets/train/CREDITS.md)。独立的[展示样例](src/app/ui/README.md)仍可单独运行。
 
 | 模块 | 可用内容 | 复验入口 |
 | --- | --- | --- |
@@ -22,29 +26,29 @@
 | [战斗核心](src/core/battle.h) | 单人和本地双人回合、意图预告、团队战果、个人视图与事件过滤、能力请求执行与失败回滚 | [单场规则与回滚](tests/battle_tests.cpp) |
 | [角色与卡牌](src/content/README.md) | 工程师、研究员、8 种牌、两套初始牌组。`Loadout` 按实际牌效判断护车和施毒，可独立生成效果请求 | [牌组与结算](tests/content_tests.cpp) · [能力规则](tests/ability_tests.cpp) |
 | [本地战斗会话](src/app/battle_session.h) | `BattleHost` 组装单人或双人战斗，按玩家分发个人战况。支持工程师维修、三种遗物及调用方传入的跨战生命和牌组。[毒素催化](docs/INTERFACES.md)已加入研究员初始牌组和奖励池，1 费清空敌人毒层，每层造成 2 点可抵盾伤害 | [会话示例](tests/session_demo.cpp) · [角色与遗物联调](tests/content_battle_tests.cpp) |
-| [冒险与敌人](src/adventure/README.md) | 掠夺者按车况选招，双人战斗中优先攻击生命最低的玩家，同血按开局顺序取首位 | [单人及双人掠夺者测试](tests/adventure_tests.cpp) |
+| [冒险与敌人](src/adventure/README.md) | [三战护送](src/adventure/run.cpp)按关卡配置敌人，保存车况、角色生命、完整牌组和遗物。[战斗场景](src/app/battle_scene.h)接收开局车盾，玩家确认结算后回传一次战果 | [敌人选招](tests/adventure_tests.cpp) · [整章与重开](tests/run_tests.cpp) |
 
-**双人联机**　从主菜单进入「双人合作」下的局域网房间，或运行 [scripts/lan.cmd](scripts/lan.cmd) 或 `CoopDeckbuilder.exe --lan`。本机可用 `scripts\lan.cmd --pair` 打开两个窗口，分别创建和加入房间。房间、选角和战斗已通过 TCP 接通，双设备验收见 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15)。分工见 [AGENTS.md](AGENTS.md)。
+**双人联机**　两台电脑使用同一版本，在同一局域网进入「双人合作」→「局域网联机」。房主创建房间，队友输入房主的局域网 IPv4 地址加入（TCP 28888）。两人选不同角色，各自准备后由房主开始。打完一场后核对两端的胜负、角色生命和列车耐久，再回房重开。详见[联机步骤](docs/NETWORK.md)。
 
-**冒险与联机**　[单场冒险入口](src/app/battle_scene.h)已支持传入列车开局护盾，玩家确认结算后回传一次战果。[三战护送](src/adventure/README.md)已接入主菜单，`--battle` 仍直达单场调试。[局域网房间与 TCP 战斗](docs/NETWORK.md)已接入图形界面，双设备联调待完成。
+**验证范围**　队友在 [#15](https://github.com/glcj2726-wq/coop-deckbuilder/issues/15#issuecomment-8090612393) 记录了两台电脑完成一场合作战斗并开始第二局的结果。这次实测早于 v1.0.0。正式版在 Windows 上的无引擎测试和完整打包测试均通过 85/85，解压后已验证两名角色的单人三战及同机双进程 TCP 连续对局。正式包尚缺双机复测记录，也未在另一台无开发环境的电脑上验证。
 
-**主干测试**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。[动态掠夺者实验](src/content/DYNAMIC_BALANCE.md)另有 76 组对照数据，换牌仅用于模拟，未改正式牌组。
+**牌组对照实验**　[基础牌组对照实验](src/content/BALANCE.md) 用固定敌人意图模拟 8,000 场，未启用动态选招、角色能力或遗物。结果仅用于比较基础牌组。[动态掠夺者实验](src/content/DYNAMIC_BALANCE.md)另有 76 组对照数据，换牌仅用于模拟，未改正式牌组。
 
 ## 从干净仓库运行
 
 在 Windows 的仓库根目录打开 PowerShell。建议使用简短的本地英文路径。已验证 VS 2026、MSVC v145、Windows SDK 10.0.26100.0、CMake/CTest 4.3.1、Win32（x86）Release。需要 VS 的「使用 C++ 的桌面开发」、x86/x64 工具、Windows SDK 和 CMake 工具。脚本用 vswhere 查找 VS，优先选其自带的 CMake，找不到时查 PATH。无需改系统环境变量或运行引擎的 Python 脚本。
 
-**只跑测试**可以跳过引擎。脚本会配置独立的 `build/tests`，设置 `BUILD_GAME=OFF`，构建并运行 CTest。 构建后运行 `.\build\tests\Release\session_demo.exe`，可验证过期重选、回房重开和跨战配置。`content.integration.*` 和 `session.*` 已覆盖真实角色与遗物，可用 `--coop-demo --demo-relics` 在同机双人窗口检查角色和装备显示。
+**只跑测试**可以跳过引擎。脚本会配置独立的 `build/tests`，设置 `BUILD_GAME=OFF`，构建并运行 CTest。构建后运行 `.\build\tests\Release\session_demo.exe`，可验证过期重选、回房重开和跨战配置。
 
 ```powershell
 .\scripts\build.ps1 -TestsOnly
 ```
 
-[按关卡选择敌人](src/adventure/enemy.h)已支持掠夺者、破轨手和装甲指挥官。破轨手交替攻击角色和列车。首领从第二回合起按回合开始时的生命选招，生命不高于 25 时转攻列车。单场调试和联机仍对战掠夺者。
+**敌人选招**　[破轨手和装甲指挥官](src/adventure/enemy.cpp)首轮都攻击列车。破轨手随后交替攻击角色和列车。首领从第二回合起按回合开始时的生命选招，不高于 25 时攻击列车，否则攻击角色。回合中跨过阈值不会改写本轮预告。单场调试和联机仍对战掠夺者。掠夺者首轮攻击列车，此后列车耐久不超过 4 时继续攻击列车，否则攻击生命最低的玩家，同血按开局顺序取首位。
 
-按[冒险验收说明](src/adventure/README.md)分别复验固定牌序通关和实际洗牌流程。联机验收需区分本机 TCP 双进程和双设备局域网。
+**整章护送**　[整章测试](tests/run_tests.cpp)用 `adventure.flow_chapter` 验证固定牌序通关，`adventure.flow_shuffled_chapter` 验证实际洗牌后的胜负和重开。`adventure.flow_escort` 在这两种牌序下检查角色初始遗物、首胜获得电池和重开后的装备，`adventure.flow_preview` 核对战斗预览。
 
-**双人房间**　运行 `CoopDeckbuilder.exe --lan` 建房或输入房主 IPv4 加入。详见[图形与控制台联调步骤](docs/NETWORK.md)。
+**图形联调**　进入完整构建的输出目录，运行 `.\CoopDeckbuilder.exe --coop-demo --demo-relics`，可在同一窗口切换视角检查装备。运行 `.\CoopDeckbuilder.exe --lan` 直接进入房间，或在仓库根目录运行 [`.\scripts\lan.cmd --pair`](scripts/lan.cmd) 打开两个窗口，用 `127.0.0.1` 在同一台电脑上测试 TCP。
 
 **能力执行测试**　`battle.ability_timing`、`battle.ability_team`、`battle.ability_stop` 和 `battle.ability_rollback` 用测试替身验证触发顺序、双人叠加与隐私、终局停止和失败重试。真实角色与遗物另有 `content.integration.*` 和 `session.*` 联调测试。
 
